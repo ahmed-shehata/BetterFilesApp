@@ -5,6 +5,8 @@ struct InfoView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var folderSize: (bytes: Int64, files: Int)?
+    @State private var hash: String?
+    @State private var hashing = false
 
     var body: some View {
         NavigationStack {
@@ -36,6 +38,20 @@ struct InfoView: View {
                     }
                 }
 
+                if !item.isDirectory {
+                    Section("SHA-256") {
+                        if let hash {
+                            Text(hash)
+                                .font(.footnote.monospaced())
+                                .textSelection(.enabled)
+                        } else if hashing {
+                            HStack { ProgressView(); Text("Calculating…").foregroundStyle(.secondary) }
+                        } else {
+                            Button("Calculate Checksum") { calculateHash() }
+                        }
+                    }
+                }
+
                 Section("Where") {
                     Text(item.url.deletingLastPathComponent().path)
                         .font(.footnote.monospaced())
@@ -56,6 +72,18 @@ struct InfoView: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func calculateHash() {
+        hashing = true
+        let url = item.url
+        Task {
+            let digest = await Task.detached(priority: .userInitiated) {
+                try? FileHasher.coordinatedSHA256(of: url)
+            }.value
+            hash = digest?.hash ?? "Couldn't read the file."
+            hashing = false
+        }
     }
 
     private var sizeText: String {

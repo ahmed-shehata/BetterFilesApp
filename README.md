@@ -6,7 +6,7 @@ BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.1)
+## Features (v0.2)
 
 - Add any number of folders as locations (security-scoped bookmarks)
 - List and grid views with thumbnails
@@ -14,10 +14,38 @@ access to it until you remove it.
 - Recursive search inside a folder and all its subfolders
 - iCloud aware: see what isn't downloaded, download on tap, remove downloads
 - Quick Look previews with swiping between files
-- Rename, duplicate, new folder, move, copy, share and delete
-- Multi-select with bulk move, copy, share and delete
-- Get Info with folder sizes
+- Rename, duplicate, new folder, move, copy, share and delete, with multi-select
+- Get Info with folder sizes and an on-demand SHA-256 checksum
 - Its own folder that also appears in the Files app under On My iPhone
+
+### Verified copy and move
+
+Copies and moves between locations never trust the file system blindly. For
+each file BetterFiles:
+
+1. Hashes the original (SHA-256) and checks there is enough free space
+2. Copies it without ever overwriting (name clashes get "name 2")
+3. Reads the copy back and compares hashes and size
+4. For moves, re-hashes the original, renames it aside, hashes it once more
+   and only then deletes it
+
+Every step is journaled, so a transfer that is stopped, runs out of background
+time or is killed resumes where it left off. A partial copy left by a crash is
+replaced, never trusted. Each finished transfer leaves a receipt with every
+file's checksum in Activity. Moves inside one location are instant renames.
+
+### Recently Deleted
+
+Deleting never erases. Items move to a hidden folder at the root of their own
+location (so an iCloud item stays in iCloud) and stay there until you restore
+them or delete them forever. Restoring recreates missing folders.
+
+### Self-test
+
+Debug builds include an end-to-end self-test of the transfer engine and Recently
+Deleted (crashes mid-move, corruption, source edits, partial copies, memory use
+on a 200 MB file). Launch with `-BetterFilesSelfTest`; results are written to
+`Documents/selftest.json`.
 
 ## How access works
 

@@ -4,10 +4,13 @@ import UniformTypeIdentifiers
 struct FolderRoute: Hashable {
     let url: URL
     let title: String
+    /// The location this folder belongs to; Recently Deleted lives at its root.
+    let root: URL
 }
 
 struct RootView: View {
     @Environment(LocationStore.self) private var store
+    @Environment(TransferCenter.self) private var transfers
     @State private var showFolderPicker = false
     @State private var renaming: Location?
     @State private var renameText = ""
@@ -37,13 +40,32 @@ struct RootView: View {
                 }
 
                 Section("On This iPhone") {
-                    NavigationLink(value: FolderRoute(url: store.appFolder, title: "BetterFiles")) {
+                    NavigationLink(value: FolderRoute(url: store.appFolder, title: "BetterFiles", root: store.appFolder)) {
                         LocationLabel(title: "BetterFiles", subtitle: "This app's own folder", symbol: StorageKind.appFolder.symbol)
                     }
                     .accessibilityIdentifier("appFolder")
                 }
+
+                Section {
+                    NavigationLink {
+                        RecentlyDeletedView()
+                    } label: {
+                        LocationLabel(title: "Recently Deleted", subtitle: "Restore or delete forever", symbol: "trash")
+                    }
+                    .accessibilityIdentifier("recentlyDeleted")
+                    NavigationLink {
+                        ActivityView()
+                    } label: {
+                        LocationLabel(title: "Activity", subtitle: "Verified copy and move receipts", symbol: "checkmark.seal")
+                    }
+                    .accessibilityIdentifier("activity")
+                }
             }
             .navigationTitle("BetterFiles")
+            .task {
+                // Reopen every saved location so interrupted transfers can resume.
+                store.locations.forEach { _ = store.url(for: $0) }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if !store.locations.isEmpty { EditButton() }
@@ -77,13 +99,16 @@ struct RootView: View {
                 Text(store.lastError ?? "")
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            TransferBanner()
+        }
     }
 
     @ViewBuilder
     private func locationRow(_ location: Location) -> some View {
         if let url = store.url(for: location) {
             let kind = StorageKind(url: url)
-            NavigationLink(value: FolderRoute(url: url, title: location.name)) {
+            NavigationLink(value: FolderRoute(url: url, title: location.name, root: url)) {
                 LocationLabel(title: location.name, subtitle: kind.label, symbol: kind.symbol)
             }
             .contextMenu {

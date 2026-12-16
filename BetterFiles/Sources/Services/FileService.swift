@@ -2,28 +2,35 @@ import Foundation
 
 enum FileServiceError: LocalizedError {
     case invalidName
-    case sameLocation
     case intoItself
 
     var errorDescription: String? {
         switch self {
         case .invalidName: "That name can't be used."
-        case .sameLocation: "The item is already in that folder."
         case .intoItself: "A folder can't be moved or copied into itself."
         }
     }
 }
 
-/// File-system operations. Writes go through NSFileCoordinator so cloud
-/// providers like iCloud Drive see them correctly.
+/// Single file-system operations. Writes go through NSFileCoordinator so cloud
+/// providers like iCloud Drive see them correctly. These can block on cloud
+/// providers, so call them off the main thread. Copies and moves go through
+/// `TransferEngine` instead.
 enum FileService {
+    /// Names BetterFiles uses internally; never shown in listings or search.
+    static func isInternal(_ name: String) -> Bool {
+        name == RecentlyDeleted.folderName || name.hasPrefix(".bf-")
+    }
+
     static func list(_ directory: URL) throws -> [FileItem] {
         let urls = try FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: FileItem.resourceKeys,
             options: []
         )
-        return urls.compactMap(FileItem.init(listingURL:))
+        return urls
+            .filter { !isInternal($0.lastPathComponent) }
+            .compactMap(FileItem.init(listingURL:))
     }
 
     static func createFolder(named name: String, in directory: URL) throws -> URL {
@@ -45,45 +52,6 @@ enum FileService {
         }
         try coordinateMove(from: url, to: target)
         return target
-    }
-
-    static func duplicate(_ url: URL) throws -> URL {
-        let directory = url.deletingLastPathComponent()
-        let target = uniqueURL(for: url.lastPathComponent, in: directory, isDirectory: url.hasDirectoryPath, suffix: "copy")
-        try coordinateCopy(from: url, to: target)
-        return target
-    }
-
-    static func copy(_ urls: [URL], to directory: URL) throws {
-        for url in urls {
-            try checkDestination(directory, for: url)
-            let target = uniqueURL(for: url.lastPathComponent, in: directory, isDirectory: url.hasDirectoryPath)
-            try coordinateCopy(from: url, to: target)
-        }
-    }
-
-    static func move(_ urls: [URL], to directory: URL) throws {
-        for url in urls {
-            try checkDestination(directory, for: url)
-            if url.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL {
-                throw FileServiceError.sameLocation
-            }
-            let target = uniqueURL(for: url.lastPathComponent, in: directory, isDirectory: url.hasDirectoryPath)
-            try coordinateMove(from: url, to: target)
-        }
-    }
-
-    /// Moves items to the trash where the location supports it, otherwise deletes them.
-    static func delete(_ urls: [URL]) throws {
-        for url in urls {
-            try coordinateWrite(at: url, options: .forDeleting) { url in
-                do {
-                    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                } catch {
-                    try FileManager.default.removeItem(at: url)
-                }
-            }
-        }
     }
 
     static func startDownloading(_ url: URL) throws {
@@ -119,6 +87,10 @@ enum FileService {
         ) else { return results }
         while let url = enumerator.nextObject() as? URL {
             if Task.isCancelled || results.count >= limit { break }
+            if isInternal(url.lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
             guard let item = FileItem(listingURL: url) else { continue }
             if item.isHidden && !includeHidden {
                 if item.isDirectory { enumerator.skipDescendants() }
@@ -141,6 +113,10 @@ enum FileService {
         ) else { return (0, 0) }
         while let child = enumerator.nextObject() as? URL {
             if Task.isCancelled { break }
+            if isInternal(child.lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
             let values = try? child.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
             if values?.isDirectory == true { continue }
             total += Int64(values?.fileSize ?? 0)
@@ -153,38 +129,36 @@ enum FileService {
 
     static func validated(_ name: String) throws -> String {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean != ".", clean != "..", !clean.contains("/"), !clean.contains(":") else {
+        guard !clean.isEmpty, clean != ".", clean != "..", !clean.contains("/"), !clean.contains(":"),
+              !isInternal(clean) else {
             throw FileServiceError.invalidName
         }
         return clean
     }
 
-    /// Returns `name` in `directory`, or "name 2", "name 3"... if it's taken.
-    static func uniqueURL(for name: String, in directory: URL, isDirectory: Bool, suffix: String? = nil) -> URL {
+    /// Returns `name` in `directory`, or "name 2", "name 3"... if it's taken
+    /// on disk or already in `reserved` (paths planned but not yet written).
+    static func uniqueURL(for name: String, in directory: URL, isDirectory: Bool,
+                          suffix: String? = nil, reserved: Set<String> = []) -> URL {
         let ext = isDirectory ? "" : (name as NSString).pathExtension
         let base = isDirectory ? name : (name as NSString).deletingPathExtension
         func make(_ stem: String) -> URL {
             directory.appendingPathComponent(ext.isEmpty ? stem : "\(stem).\(ext)", isDirectory: isDirectory)
         }
+        func taken(_ url: URL) -> Bool {
+            FileManager.default.fileExists(atPath: url.path) || reserved.contains(url.path)
+        }
         let first = suffix.map { "\(base) \($0)" } ?? base
         var candidate = make(first)
         var index = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
+        while taken(candidate) {
             candidate = make("\(first) \(index)")
             index += 1
         }
         return candidate
     }
 
-    private static func checkDestination(_ directory: URL, for url: URL) throws {
-        let source = url.standardizedFileURL.path
-        let dest = directory.standardizedFileURL.path
-        if dest == source || dest.hasPrefix(source + "/") {
-            throw FileServiceError.intoItself
-        }
-    }
-
-    private static func coordinateWrite(at url: URL, options: NSFileCoordinator.WritingOptions, _ body: (URL) throws -> Void) throws {
+    static func coordinateWrite(at url: URL, options: NSFileCoordinator.WritingOptions, _ body: (URL) throws -> Void) throws {
         var coordinationError: NSError?
         var bodyError: Error?
         NSFileCoordinator().coordinate(writingItemAt: url, options: options, error: &coordinationError) { url in
@@ -193,7 +167,8 @@ enum FileService {
         if let error = coordinationError ?? bodyError { throw error }
     }
 
-    private static func coordinateMove(from source: URL, to target: URL) throws {
+    /// Atomic rename within the same storage.
+    static func coordinateMove(from source: URL, to target: URL) throws {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
         var bodyError: Error?
@@ -211,14 +186,21 @@ enum FileService {
         if let error = coordinationError ?? bodyError { throw error }
     }
 
-    private static func coordinateCopy(from source: URL, to target: URL) throws {
+    /// Copies a file. Fails rather than overwriting if the target exists.
+    static func coordinateCopy(from source: URL, to target: URL) throws {
         var coordinationError: NSError?
         var bodyError: Error?
         NSFileCoordinator().coordinate(readingItemAt: source, options: [],
-                                       writingItemAt: target, options: .forReplacing,
+                                       writingItemAt: target, options: [],
                                        error: &coordinationError) { from, to in
             do { try FileManager.default.copyItem(at: from, to: to) } catch { bodyError = error }
         }
         if let error = coordinationError ?? bodyError { throw error }
+    }
+
+    static func coordinateRemove(_ url: URL) throws {
+        try coordinateWrite(at: url, options: .forDeleting) { url in
+            try FileManager.default.removeItem(at: url)
+        }
     }
 }

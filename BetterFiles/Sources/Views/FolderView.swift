@@ -1,8 +1,8 @@
 import QuickLook
 import SwiftUI
 
-/// A pending move or copy of one or more items.
-struct Transfer: Identifiable {
+/// A move or copy waiting for the user to pick a destination.
+struct PendingTransfer: Identifiable {
     let id = UUID()
     let urls: [URL]
     let isMove: Bool
@@ -11,6 +11,7 @@ struct Transfer: Identifiable {
 struct FolderView: View {
     let route: FolderRoute
 
+    @Environment(TransferCenter.self) private var transfers
     @State private var model: FolderModel
 
     @AppStorage("sortKey") private var sortKey: SortKey = .name
@@ -28,7 +29,7 @@ struct FolderView: View {
     @State private var renameText = ""
     @State private var showNewFolder = false
     @State private var newFolderName = ""
-    @State private var transfer: Transfer?
+    @State private var pendingTransfer: PendingTransfer?
     @State private var deleteTargets: [URL]?
     @State private var errorMessage: String?
 
@@ -56,28 +57,24 @@ struct FolderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Search \(route.title) and subfolders")
             .onChange(of: query) { model.search(query, includeHidden: showHidden) }
+            .onChange(of: transfers.revision) { refresh() }
             .toolbar { toolbar }
             .environment(\.editMode, $editMode)
             .task {
                 model.onReadyToPreview = { previewURL = $0 }
-                model.reload()
+                await model.reload()
             }
             .onDisappear { model.stop() }
             .quickLookPreview($previewURL, in: previewURLs)
             .sheet(item: $infoItem) { InfoView(item: $0) }
-            .sheet(item: $transfer) { transfer in
+            .sheet(item: $pendingTransfer) { pending in
                 DestinationPicker(
-                    title: "\(transfer.isMove ? "Move" : "Copy") \(countLabel(transfer.urls.count))",
-                    actionTitle: transfer.isMove ? "Move Here" : "Copy Here",
-                    excluded: Set(transfer.urls)
-                ) { destination in
-                    perform {
-                        if transfer.isMove {
-                            try FileService.move(transfer.urls, to: destination)
-                        } else {
-                            try FileService.copy(transfer.urls, to: destination)
-                        }
-                    }
+                    title: "\(pending.isMove ? "Move" : "Copy") \(countLabel(pending.urls.count))",
+                    actionTitle: pending.isMove ? "Move Here" : "Copy Here",
+                    excluded: Set(pending.urls)
+                ) { destination, destinationRoot in
+                    transfers.start(pending.isMove ? .move : .copy, sources: pending.urls, to: destination,
+                                    sourceRoot: route.root, destinationRoot: destinationRoot)
                     endSelection()
                 }
             }
@@ -87,8 +84,9 @@ struct FolderView: View {
                     .autocorrectionDisabled()
                 Button("Cancel", role: .cancel) {}
                 Button("Rename") {
-                    if let target = renameTarget {
-                        perform { _ = try FileService.rename(target.url, to: renameText) }
+                    if let target = renameTarget?.url {
+                        let name = renameText
+                        perform { _ = try FileService.rename(target, to: name) }
                     }
                 }
             }
@@ -96,7 +94,9 @@ struct FolderView: View {
                 TextField("Name", text: $newFolderName)
                 Button("Cancel", role: .cancel) {}
                 Button("Create") {
-                    perform { _ = try FileService.createFolder(named: newFolderName, in: route.url) }
+                    let name = newFolderName
+                    let folder = route.url
+                    perform { _ = try FileService.createFolder(named: name, in: folder) }
                 }
             }
             .confirmationDialog(
@@ -106,12 +106,13 @@ struct FolderView: View {
             ) {
                 Button("Delete", role: .destructive) {
                     if let targets = deleteTargets {
-                        perform { try FileService.delete(targets) }
+                        let root = route.root
+                        perform { try targets.forEach { try RecentlyDeleted.trash($0, root: root) } }
                         endSelection()
                     }
                 }
             } message: {
-                Text("Where the location supports it, items go to Recently Deleted. Otherwise they are deleted permanently.")
+                Text("Items go to Recently Deleted in BetterFiles and stay there until you restore them or delete them forever.")
             }
             .alert("Something Went Wrong", isPresented: isPresented($errorMessage)) {
                 Button("OK", role: .cancel) {}
@@ -126,7 +127,10 @@ struct FolderView: View {
     private var content: some View {
         if let error = model.loadError {
             ContentUnavailableView("Can't Open Folder", systemImage: "exclamationmark.triangle", description: Text(error))
-        } else if model.hasLoaded, visibleItems.isEmpty, !model.isSearching {
+        } else if !model.hasLoaded {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if visibleItems.isEmpty, !model.isSearching {
             if isSearching {
                 ContentUnavailableView.search(text: query)
             } else {
@@ -167,7 +171,7 @@ struct FolderView: View {
             }
         }
         .listStyle(.plain)
-        .refreshable { model.reload() }
+        .refreshable { await model.reload() }
     }
 
     @ViewBuilder
@@ -176,7 +180,7 @@ struct FolderView: View {
         if isEditing {
             row
         } else if item.isDirectory {
-            NavigationLink(value: FolderRoute(url: item.url, title: item.name)) { row }
+            NavigationLink(value: FolderRoute(url: item.url, title: item.name, root: route.root)) { row }
         } else {
             Button { open(item) } label: { row }
                 .foregroundStyle(.primary)
@@ -189,7 +193,9 @@ struct FolderView: View {
                 ForEach(visibleItems) { item in
                     Group {
                         if item.isDirectory {
-                            NavigationLink(value: FolderRoute(url: item.url, title: item.name)) { FileGridCell(item: item) }
+                            NavigationLink(value: FolderRoute(url: item.url, title: item.name, root: route.root)) {
+                                FileGridCell(item: item)
+                            }
                         } else {
                             Button { open(item) } label: { FileGridCell(item: item) }
                         }
@@ -200,7 +206,7 @@ struct FolderView: View {
             }
             .padding()
         }
-        .refreshable { model.reload() }
+        .refreshable { await model.reload() }
     }
 
     // MARK: - Menus and toolbar
@@ -216,21 +222,21 @@ struct FolderView: View {
             renameTarget = item
         }
         Button("Duplicate", systemImage: "plus.square.on.square") {
-            perform { _ = try FileService.duplicate(item.url) }
+            transfers.start(.duplicate, sources: [item.url], to: item.url.deletingLastPathComponent(),
+                            sourceRoot: route.root, destinationRoot: route.root)
         }
-        Button("Move…", systemImage: "folder") { transfer = Transfer(urls: [item.url], isMove: true) }
-        Button("Copy To…", systemImage: "doc.on.doc") { transfer = Transfer(urls: [item.url], isMove: false) }
+        Button("Move…", systemImage: "folder") { pendingTransfer = PendingTransfer(urls: [item.url], isMove: true) }
+        Button("Copy To…", systemImage: "doc.on.doc") { pendingTransfer = PendingTransfer(urls: [item.url], isMove: false) }
         if item.isAvailableLocally {
             ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
         }
         if item.cloud == .notDownloaded {
-            Button("Download", systemImage: "icloud.and.arrow.down") {
-                perform { try model.download(item, thenPreview: false) }
-            }
+            Button("Download", systemImage: "icloud.and.arrow.down") { download(item, thenPreview: false) }
         }
         if item.cloud == .downloaded {
             Button("Remove Download", systemImage: "icloud.slash") {
-                perform { try FileService.removeDownload(item.url) }
+                let target = item.url
+                perform { try FileService.removeDownload(target) }
             }
         }
         Divider()
@@ -253,10 +259,10 @@ struct FolderView: View {
                 ShareLink(items: selected) { Label("Share", systemImage: "square.and.arrow.up") }
                     .disabled(selected.isEmpty)
                 Spacer()
-                Button("Move", systemImage: "folder") { transfer = Transfer(urls: selected, isMove: true) }
+                Button("Move", systemImage: "folder") { pendingTransfer = PendingTransfer(urls: selected, isMove: true) }
                     .disabled(selected.isEmpty)
                 Spacer()
-                Button("Copy", systemImage: "doc.on.doc") { transfer = Transfer(urls: selected, isMove: false) }
+                Button("Copy", systemImage: "doc.on.doc") { pendingTransfer = PendingTransfer(urls: selected, isMove: false) }
                     .disabled(selected.isEmpty)
                 Spacer()
                 Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = selected }
@@ -299,18 +305,37 @@ struct FolderView: View {
         if item.isAvailableLocally {
             previewURL = item.url
         } else {
-            perform { try model.download(item, thenPreview: true) }
+            download(item, thenPreview: true)
         }
     }
 
-    private func perform(_ action: () throws -> Void) {
-        do {
-            try action()
-        } catch {
-            errorMessage = error.localizedDescription
+    private func download(_ item: FileItem, thenPreview: Bool) {
+        Task {
+            do {
+                try await model.download(item, thenPreview: thenPreview)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
-        model.reload()
-        if isSearching { model.search(query, includeHidden: showHidden) }
+    }
+
+    /// Runs a file operation off the main thread, then refreshes.
+    private func perform(_ action: @escaping @Sendable () throws -> Void) {
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { try action() }.value
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            refresh()
+        }
+    }
+
+    private func refresh() {
+        Task {
+            await model.reload()
+            if isSearching { model.search(query, includeHidden: showHidden) }
+        }
     }
 
     private func endSelection() {

@@ -2,6 +2,8 @@ import Foundation
 import Observation
 
 /// State for one folder screen: its listing, search results and pending downloads.
+/// All file-system access happens off the main thread: metadata lookups on
+/// iCloud and other providers can block for seconds.
 @MainActor
 @Observable
 final class FolderModel {
@@ -18,13 +20,14 @@ final class FolderModel {
 
     private var pollTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var loadGeneration = 0
 
     init(url: URL) {
         self.url = url
     }
 
-    func reload() {
-        refreshListing()
+    func reload() async {
+        await refreshListing()
         if needsPolling { startPolling() }
     }
 
@@ -32,11 +35,20 @@ final class FolderModel {
         pendingPreview != nil || items.contains { $0.cloud == .downloading }
     }
 
-    private func refreshListing() {
-        do {
-            items = try FileService.list(url)
+    private func refreshListing() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let folder = url
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try FileService.list(folder) }
+        }.value
+        guard generation == loadGeneration else { return }   // a newer load finished first
+
+        switch result {
+        case .success(let listing):
+            items = listing
             loadError = nil
-        } catch {
+        case .failure(let error):
             items = []
             loadError = error.localizedDescription
         }
@@ -68,10 +80,13 @@ final class FolderModel {
         }
     }
 
-    func download(_ item: FileItem, thenPreview: Bool) throws {
-        try FileService.startDownloading(item.url)
-        if thenPreview { pendingPreview = item.url }
-        reload()
+    func download(_ item: FileItem, thenPreview: Bool) async throws {
+        let target = item.url
+        try await Task.detached(priority: .userInitiated) {
+            try FileService.startDownloading(target)
+        }.value
+        if thenPreview { pendingPreview = target }
+        await reload()
     }
 
     func stop() {
@@ -87,7 +102,7 @@ final class FolderModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
-                self.refreshListing()
+                await self.refreshListing()
                 if !self.needsPolling {
                     self.pollTask = nil
                     return
