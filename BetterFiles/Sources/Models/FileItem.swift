@@ -1,0 +1,120 @@
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A single entry in a folder listing.
+struct FileItem: Identifiable, Hashable {
+    enum CloudState: Hashable {
+        /// Not stored in a cloud provider.
+        case local
+        /// Cloud item with a local copy.
+        case downloaded
+        /// Cloud item that only exists as a placeholder.
+        case notDownloaded
+        /// Cloud item that is being downloaded.
+        case downloading
+    }
+
+    /// The real URL of the item. For legacy `.name.icloud` placeholders this is
+    /// the URL the file will have once downloaded.
+    let url: URL
+    let name: String
+    let isDirectory: Bool
+    let size: Int64?
+    let modified: Date?
+    let created: Date?
+    let contentType: UTType?
+    let isHidden: Bool
+    let cloud: CloudState
+
+    var id: URL { url }
+
+    var isAvailableLocally: Bool {
+        cloud == .local || cloud == .downloaded
+    }
+
+    var kindDescription: String {
+        if isDirectory { return "Folder" }
+        return contentType?.localizedDescription ?? (url.pathExtension.isEmpty ? "File" : url.pathExtension.uppercased() + " file")
+    }
+
+    var symbol: String {
+        if isDirectory { return "folder.fill" }
+        guard let type = contentType else { return "doc" }
+        if type.conforms(to: .image) { return "photo" }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return "film" }
+        if type.conforms(to: .audio) { return "music.note" }
+        if type.conforms(to: .pdf) { return "doc.richtext" }
+        if type.conforms(to: .archive) { return "archivebox" }
+        if type.conforms(to: .sourceCode) || type.conforms(to: .script) { return "chevron.left.forwardslash.chevron.right" }
+        if type.conforms(to: .spreadsheet) { return "tablecells" }
+        if type.conforms(to: .presentation) { return "rectangle.on.rectangle" }
+        if type.conforms(to: .text) { return "doc.text" }
+        if type.conforms(to: .application) || type.conforms(to: .executable) { return "app" }
+        return "doc"
+    }
+
+    var tint: Color {
+        if isDirectory { return .accentColor }
+        guard let type = contentType else { return .secondary }
+        if type.conforms(to: .image) { return .orange }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return .purple }
+        if type.conforms(to: .audio) { return .pink }
+        if type.conforms(to: .pdf) { return .red }
+        if type.conforms(to: .archive) { return .brown }
+        if type.conforms(to: .spreadsheet) { return .green }
+        return .secondary
+    }
+}
+
+extension FileItem {
+    static let resourceKeys: [URLResourceKey] = [
+        .isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey,
+        .creationDateKey, .contentTypeKey, .isHiddenKey, .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey,
+    ]
+
+    /// Builds an item from a URL returned by a directory listing.
+    init?(listingURL url: URL) {
+        var name = url.lastPathComponent
+        var realURL = url
+        var isPlaceholder = false
+
+        // Older iCloud Drive versions store undownloaded files as `.name.icloud`.
+        if name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > 8 {
+            name = String(name.dropFirst().dropLast(".icloud".count))
+            realURL = url.deletingLastPathComponent().appendingPathComponent(name)
+            isPlaceholder = true
+        }
+
+        let values = try? url.resourceValues(forKeys: Set(Self.resourceKeys))
+        // Treat packages (e.g. .pages, .key) as files, not folders.
+        let isDirectory = !isPlaceholder && (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+
+        let cloud: CloudState
+        if isPlaceholder {
+            cloud = (values?.ubiquitousItemIsDownloading ?? false) ? .downloading : .notDownloaded
+        } else if values?.isUbiquitousItem == true {
+            switch values?.ubiquitousItemDownloadingStatus {
+            case .some(.notDownloaded):
+                cloud = (values?.ubiquitousItemIsDownloading ?? false) ? .downloading : .notDownloaded
+            default:
+                cloud = .downloaded
+            }
+        } else {
+            cloud = .local
+        }
+
+        self.url = realURL
+        self.name = name
+        self.isDirectory = isDirectory
+        self.size = isPlaceholder ? nil : values?.fileSize.map(Int64.init)
+        self.modified = values?.contentModificationDate
+        self.created = values?.creationDate
+        self.contentType = isPlaceholder
+            ? UTType(filenameExtension: realURL.pathExtension)
+            : (values?.contentType ?? UTType(filenameExtension: realURL.pathExtension))
+        self.isHidden = !isPlaceholder && ((values?.isHidden ?? false) || name.hasPrefix("."))
+        self.cloud = cloud
+    }
+}

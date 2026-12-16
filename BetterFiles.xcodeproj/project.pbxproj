@@ -1,0 +1,417 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		03869CA99C4D2E0FEFABB854 /* FileItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67D92418C09430551F658B5E /* FileItem.swift */; };
+		0B0A7F20DE0780ECE0F4443E /* FolderModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF5C10FFBDAFAD0A799A1C4 /* FolderModel.swift */; };
+		2B1679B3F7FEF54A34AE6970 /* BrowserSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */; };
+		2DEDE25AA7BB3AE8CA202182 /* FileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D91A33101851D06D70244C7 /* FileService.swift */; };
+		53D833BF6C6A84A6846BE892 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A771747502021EBDC11D5047 /* Assets.xcassets */; };
+		680CAD778C2A6812FF4510D3 /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB90FD708839D4CF43D9AEF /* Thumbnails.swift */; };
+		6D496D6BEF16AA4457A607EF /* FolderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD8E59AC9F161C96D9FB6BB1 /* FolderView.swift */; };
+		7539A39A91CB84B25C9A2479 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBE5729AB6263C94FBBA4F0D /* RootView.swift */; };
+		91B27D75494299435066F3AF /* DestinationPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 347C913AE9B8BCE014E74C90 /* DestinationPicker.swift */; };
+		BD211D9BCB67E1415374155E /* BetterFilesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA476BE66A322C994B703165 /* BetterFilesApp.swift */; };
+		DAD1BAF385692377BA5F92DB /* InfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FBCE2C6FB9E99CC990B4D2 /* InfoView.swift */; };
+		E3E73764AE93C1B98E1F76E6 /* ItemViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92731DD78691A4E0E35EBE3F /* ItemViews.swift */; };
+		E6FC73C0B05BE59FA9CC89E6 /* Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00501B1F654ACAC97DC7EAD /* Location.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		2D91A33101851D06D70244C7 /* FileService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileService.swift; sourceTree = "<group>"; };
+		2EB90FD708839D4CF43D9AEF /* Thumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnails.swift; sourceTree = "<group>"; };
+		347C913AE9B8BCE014E74C90 /* DestinationPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPicker.swift; sourceTree = "<group>"; };
+		42FBCE2C6FB9E99CC990B4D2 /* InfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InfoView.swift; sourceTree = "<group>"; };
+		67D92418C09430551F658B5E /* FileItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileItem.swift; sourceTree = "<group>"; };
+		77A1BF139A32D6C92DD84C87 /* BetterFiles.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BetterFiles.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8B57121DC2912AD4822EC16E /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		92731DD78691A4E0E35EBE3F /* ItemViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemViews.swift; sourceTree = "<group>"; };
+		A771747502021EBDC11D5047 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSettings.swift; sourceTree = "<group>"; };
+		DA476BE66A322C994B703165 /* BetterFilesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterFilesApp.swift; sourceTree = "<group>"; };
+		DBE5729AB6263C94FBBA4F0D /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		E9CC7584FC3FDEFBE2AF3214 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		EAF5C10FFBDAFAD0A799A1C4 /* FolderModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderModel.swift; sourceTree = "<group>"; };
+		F00501B1F654ACAC97DC7EAD /* Location.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Location.swift; sourceTree = "<group>"; };
+		FD8E59AC9F161C96D9FB6BB1 /* FolderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		17FEED9CFF95C41CB36A3BAE /* App */ = {
+			isa = PBXGroup;
+			children = (
+				DA476BE66A322C994B703165 /* BetterFilesApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		1CAD2DF3BF58CFDB6243C12B /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				2D91A33101851D06D70244C7 /* FileService.swift */,
+				EAF5C10FFBDAFAD0A799A1C4 /* FolderModel.swift */,
+				2EB90FD708839D4CF43D9AEF /* Thumbnails.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		760DF8203783AD414A8A585C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				77A1BF139A32D6C92DD84C87 /* BetterFiles.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		77CCFB6EA2909167073D6F84 /* BetterFiles */ = {
+			isa = PBXGroup;
+			children = (
+				E9CC7584FC3FDEFBE2AF3214 /* Info.plist */,
+				C4FB8D7BA6A84E94DA4545E1 /* Resources */,
+				A027FA61535D67149BC3A9EC /* Sources */,
+			);
+			path = BetterFiles;
+			sourceTree = "<group>";
+		};
+		8E66030149CB2339416CDFBB /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */,
+				67D92418C09430551F658B5E /* FileItem.swift */,
+				F00501B1F654ACAC97DC7EAD /* Location.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		93607440C7179FCD021478F7 = {
+			isa = PBXGroup;
+			children = (
+				77CCFB6EA2909167073D6F84 /* BetterFiles */,
+				B6AD4A66B9745ECB12F8C98E /* Config */,
+				760DF8203783AD414A8A585C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A027FA61535D67149BC3A9EC /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				17FEED9CFF95C41CB36A3BAE /* App */,
+				8E66030149CB2339416CDFBB /* Models */,
+				1CAD2DF3BF58CFDB6243C12B /* Services */,
+				E60BCAEB389679B6F5FA4454 /* Views */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		B6AD4A66B9745ECB12F8C98E /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				8B57121DC2912AD4822EC16E /* Base.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		C4FB8D7BA6A84E94DA4545E1 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A771747502021EBDC11D5047 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		E60BCAEB389679B6F5FA4454 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				347C913AE9B8BCE014E74C90 /* DestinationPicker.swift */,
+				FD8E59AC9F161C96D9FB6BB1 /* FolderView.swift */,
+				42FBCE2C6FB9E99CC990B4D2 /* InfoView.swift */,
+				92731DD78691A4E0E35EBE3F /* ItemViews.swift */,
+				DBE5729AB6263C94FBBA4F0D /* RootView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		739F26EF7207E9235B8B4B8A /* BetterFiles */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2EE5DD0C770928AE37994ED /* Build configuration list for PBXNativeTarget "BetterFiles" */;
+			buildPhases = (
+				A4D01B2902F7FEC33F9FF145 /* Sources */,
+				FAC51AA664CA15B79735CEC2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BetterFiles;
+			packageProductDependencies = (
+			);
+			productName = BetterFiles;
+			productReference = 77A1BF139A32D6C92DD84C87 /* BetterFiles.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		6F1AAB311C3CFCD15DB3DB5B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					739F26EF7207E9235B8B4B8A = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 2DB386A17D777C71CB89E7D6 /* Build configuration list for PBXProject "BetterFiles" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 93607440C7179FCD021478F7;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 760DF8203783AD414A8A585C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				739F26EF7207E9235B8B4B8A /* BetterFiles */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		FAC51AA664CA15B79735CEC2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				53D833BF6C6A84A6846BE892 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A4D01B2902F7FEC33F9FF145 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BD211D9BCB67E1415374155E /* BetterFilesApp.swift in Sources */,
+				2B1679B3F7FEF54A34AE6970 /* BrowserSettings.swift in Sources */,
+				91B27D75494299435066F3AF /* DestinationPicker.swift in Sources */,
+				03869CA99C4D2E0FEFABB854 /* FileItem.swift in Sources */,
+				2DEDE25AA7BB3AE8CA202182 /* FileService.swift in Sources */,
+				0B0A7F20DE0780ECE0F4443E /* FolderModel.swift in Sources */,
+				6D496D6BEF16AA4457A607EF /* FolderView.swift in Sources */,
+				DAD1BAF385692377BA5F92DB /* InfoView.swift in Sources */,
+				E3E73764AE93C1B98E1F76E6 /* ItemViews.swift in Sources */,
+				E6FC73C0B05BE59FA9CC89E6 /* Location.swift in Sources */,
+				7539A39A91CB84B25C9A2479 /* RootView.swift in Sources */,
+				680CAD778C2A6812FF4510D3 /* Thumbnails.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		21F891000F455E4454104685 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BetterFiles/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = BetterFiles;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		6B949DD0A1F20F8C345100F1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8B57121DC2912AD4822EC16E /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		98403B75FFC53428C1526E62 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BetterFiles/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = BetterFiles;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		993DB37C4B8337C9C991F7EE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8B57121DC2912AD4822EC16E /* Base.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2DB386A17D777C71CB89E7D6 /* Build configuration list for PBXProject "BetterFiles" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				993DB37C4B8337C9C991F7EE /* Debug */,
+				6B949DD0A1F20F8C345100F1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B2EE5DD0C770928AE37994ED /* Build configuration list for PBXNativeTarget "BetterFiles" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				21F891000F455E4454104685 /* Debug */,
+				98403B75FFC53428C1526E62 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 6F1AAB311C3CFCD15DB3DB5B /* Project object */;
+}
