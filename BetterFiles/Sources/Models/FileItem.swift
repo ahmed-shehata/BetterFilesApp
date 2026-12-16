@@ -26,8 +26,15 @@ struct FileItem: Identifiable, Hashable {
     let contentType: UTType?
     let isHidden: Bool
     let cloud: CloudState
+    /// For folders: how many visible items are directly inside (nil if unknown).
+    var childCount: Int?
 
     var id: URL { url }
+
+    var childCountLabel: String? {
+        guard let childCount else { return nil }
+        return childCount == 1 ? "1 item" : "\(childCount) items"
+    }
 
     var isAvailableLocally: Bool {
         cloud == .local || cloud == .downloaded

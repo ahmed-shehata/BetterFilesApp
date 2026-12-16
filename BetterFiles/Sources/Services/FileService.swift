@@ -31,6 +31,23 @@ enum FileService {
         return urls
             .filter { !isInternal($0.lastPathComponent) }
             .compactMap(FileItem.init(listingURL:))
+            .map { item in
+                guard item.isDirectory else { return item }
+                var folder = item
+                folder.childCount = visibleChildCount(of: item.url)
+                return folder
+            }
+    }
+
+    /// Number of visible items directly inside a folder, matching what the
+    /// folder shows by default. Undownloaded iCloud files count too.
+    static func visibleChildCount(of folder: URL) -> Int? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+        return names.reduce(0) { count, name in
+            if isInternal(name) { return count }
+            let isPlaceholder = name.hasPrefix(".") && name.hasSuffix(".icloud") && name.count > 8
+            return name.hasPrefix(".") && !isPlaceholder ? count : count + 1
+        }
     }
 
     static func createFolder(named name: String, in directory: URL) throws -> URL {

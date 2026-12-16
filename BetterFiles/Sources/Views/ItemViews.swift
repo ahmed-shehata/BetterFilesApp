@@ -90,7 +90,10 @@ struct FileRow: View {
             return relative.isEmpty ? "In this folder" : "In " + relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
         let date = Format.relative(item.modified)
-        if item.isDirectory { return date }
+        if item.isDirectory {
+            guard let count = item.childCountLabel else { return date }
+            return date.isEmpty ? count : "\(count) · \(date)"
+        }
         let size = item.cloud == .notDownloaded ? "In iCloud" : Format.size(item.size)
         return date.isEmpty ? size : "\(size) · \(date)"
     }
@@ -113,7 +116,7 @@ struct FileGridCell: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .truncationMode(.middle)
-            Text(item.isDirectory ? Format.relative(item.modified) : Format.size(item.size))
+            Text(item.isDirectory ? (item.childCountLabel ?? Format.relative(item.modified)) : Format.size(item.size))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

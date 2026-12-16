@@ -9,6 +9,7 @@ access to it until you remove it.
 ## Features (v0.3)
 
 - Add any number of folders as locations (security-scoped bookmarks)
+- Folder rows show how many items each folder contains
 - List and grid views with thumbnails for photos, videos, PDFs and documents, including files still in iCloud
 - Swipeable full-screen gallery for photos and videos: pinch or double-tap to zoom, videos play inline, iCloud items download as you reach them
 - Sort by name, date, size or kind; folders first; show hidden files
