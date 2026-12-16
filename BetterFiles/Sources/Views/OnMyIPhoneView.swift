@@ -101,3 +101,59 @@ struct AppFoldersHint: View {
         }
     }
 }
+
+/// Asks for an app folder's name right after it's imported. It can't be
+/// skipped: iOS calls every app's folder "Documents" and won't say whose it is.
+struct NameAppFolderSheet: View {
+    let location: Location
+    let onSave: (String) -> Void
+
+    @Environment(LocationStore.self) private var store
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("App name", text: $name)
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { if !trimmed.isEmpty { onSave(trimmed) } }
+                        .accessibilityIdentifier("appFolderName")
+                } footer: {
+                    Text("iOS doesn't tell BetterFiles which app this folder belongs to, so it would just show as “Documents”.")
+                }
+                if !contents.isEmpty {
+                    Section("Inside") {
+                        Text(contents)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Name This App Folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { onSave(trimmed) }
+                        .disabled(trimmed.isEmpty)
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled()
+    }
+
+    /// A few file names, to tell folders apart when several were picked at once.
+    private var contents: String {
+        guard let url = store.url(for: location),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return "" }
+        let visible = names.filter { !$0.hasPrefix(".") }.sorted()
+        guard !visible.isEmpty else { return "Empty folder" }
+        return visible.prefix(4).joined(separator: ", ") + (visible.count > 4 ? ", and \(visible.count - 4) more" : "")
+    }
+}

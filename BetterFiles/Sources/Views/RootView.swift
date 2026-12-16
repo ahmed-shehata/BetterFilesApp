@@ -17,6 +17,7 @@ struct RootView: View {
     @State private var showFolderPicker = false
     @State private var renaming: Location?
     @State private var renameText = ""
+    @State private var naming: Location?
 
     var body: some View {
         NavigationStack {
@@ -88,6 +89,18 @@ struct RootView: View {
                 switch result {
                 case .success(let urls): urls.forEach(store.add(pickedURL:))
                 case .failure(let error): store.lastError = error.localizedDescription
+                }
+            }
+            // Waits for the folder picker to finish closing before showing.
+            .task(id: store.nextToName?.id) {
+                guard naming == nil, store.nextToName != nil else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                naming = store.nextToName
+            }
+            .sheet(item: $naming, onDismiss: { naming = nil }) { location in
+                NameAppFolderSheet(location: location) { name in
+                    store.rename(location, to: name)
+                    naming = nil
                 }
             }
             .alert("Rename Location", isPresented: isPresented($renaming)) {

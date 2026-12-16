@@ -67,6 +67,11 @@ enum StorageKind {
 final class LocationStore {
     private(set) var locations: [Location] = []
     var lastError: String?
+    /// App folders just imported that still need a name from the user.
+    /// Saved, so quitting the app doesn't skip naming.
+    private(set) var needsName: [UUID] = [] {
+        didSet { UserDefaults.standard.set(needsName.map(\.uuidString), forKey: "locations.needsName") }
+    }
 
     /// Resolved URLs we've started security-scoped access for, by location ID.
     @ObservationIgnored private var resolved: [UUID: URL] = [:]
@@ -84,6 +89,8 @@ final class LocationStore {
            let saved = try? JSONDecoder().decode([Location].self, from: data) {
             locations = saved
         }
+        let pending = UserDefaults.standard.stringArray(forKey: "locations.needsName") ?? []
+        needsName = pending.compactMap(UUID.init(uuidString:)).filter { id in locations.contains { $0.id == id } }
     }
 
     /// An app folder or BetterFiles' own folder, shown inside On My iPhone.
@@ -165,15 +172,23 @@ final class LocationStore {
             if let existing = locations.firstIndex(where: { resolveWithoutAccess($0)?.standardizedFileURL == url.standardizedFileURL }) {
                 locations[existing].bookmark = bookmark
                 // Adding an app folder again fixes a "Documents" name from before.
-                if locations[existing].name == "Documents", let name = Self.appName(for: url) {
-                    locations[existing].name = name
+                if locations[existing].name == "Documents" {
+                    if let name = Self.appName(for: url) {
+                        locations[existing].name = name
+                    } else if !needsName.contains(locations[existing].id) {
+                        needsName.append(locations[existing].id)
+                    }
                 }
             } else {
                 let path = url.standardizedFileURL.path
                 let name = StorageKind.isOnMyIPhoneRoot(path) ? "On My iPhone"
                     : StorageKind.isOtherAppFolder(path) ? (Self.appName(for: url) ?? url.lastPathComponent)
                     : url.lastPathComponent
-                locations.append(Location(name: name, bookmark: bookmark))
+                let location = Location(name: name, bookmark: bookmark)
+                locations.append(location)
+                if StorageKind.isOtherAppFolder(path), name == url.lastPathComponent {
+                    needsName.append(location.id)
+                }
             }
             save()
         } catch {
@@ -186,14 +201,21 @@ final class LocationStore {
             url.stopAccessingSecurityScopedResource()
         }
         locations.removeAll { $0.id == location.id }
+        needsName.removeAll { $0 == location.id }
         save()
     }
 
     func rename(_ location: Location, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let index = locations.firstIndex(of: location) else { return }
+        guard !trimmed.isEmpty, let index = locations.firstIndex(where: { $0.id == location.id }) else { return }
         locations[index].name = trimmed
+        needsName.removeAll { $0 == location.id }
         save()
+    }
+
+    /// The next imported app folder waiting for a name.
+    var nextToName: Location? {
+        needsName.lazy.compactMap { id in self.locations.first { $0.id == id } }.first
     }
 
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {
