@@ -10,11 +10,13 @@ struct Location: Identifiable, Codable, Hashable {
 
 /// Where a URL lives, guessed from its path. Used only for display.
 enum StorageKind {
-    case iCloudDrive, onDevice, appFolder, external
+    case iCloudDrive, onDevice, appFolder, otherApp, external
 
     init(url: URL) {
         let path = url.standardizedFileURL.path
-        if path.contains("/Mobile Documents/") {
+        if StorageKind.isOtherAppFolder(path) {
+            self = .otherApp
+        } else if path.contains("/Mobile Documents/") {
             self = .iCloudDrive
         } else if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
                   path.hasPrefix(docs.standardizedFileURL.path) {
@@ -31,6 +33,7 @@ enum StorageKind {
         case .iCloudDrive: "iCloud Drive"
         case .onDevice: "On My iPhone"
         case .appFolder: "BetterFiles folder"
+        case .otherApp: "App folder"
         case .external: "Other location"
         }
     }
@@ -39,9 +42,24 @@ enum StorageKind {
         switch self {
         case .iCloudDrive: "icloud"
         case .onDevice: "iphone"
-        case .appFolder: "folder.badge.gearshape"
+        case .appFolder, .otherApp: "folder.badge.gearshape"
         case .external: "externaldrive"
         }
+    }
+
+    /// Another app's Documents folder, as Files lists it under On My iPhone
+    /// (`…/Containers/Data/Application/<UUID>/Documents`).
+    static func isOtherAppFolder(_ path: String) -> Bool {
+        guard path.range(of: #"/Containers/Data/Application/[^/]+/Documents/?$"#, options: .regularExpression) != nil else {
+            return false
+        }
+        let own = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].standardizedFileURL.path
+        return path != own
+    }
+
+    /// The root of On My iPhone itself (Files' local storage).
+    static func isOnMyIPhoneRoot(_ path: String) -> Bool {
+        path.hasSuffix("/File Provider Storage") || path.hasSuffix("/File Provider Storage/")
     }
 }
 
@@ -68,6 +86,74 @@ final class LocationStore {
         }
     }
 
+    /// An app folder or BetterFiles' own folder, shown inside On My iPhone.
+    struct AppFolder: Hashable {
+        var item: FileItem
+        /// nil for BetterFiles' own folder, which can't be removed.
+        var location: Location?
+    }
+
+    /// Where a saved location appears: merged into On My iPhone, or in the list.
+    enum Placement { case onMyIPhoneRoot, appFolder, list }
+
+    func placement(of location: Location) -> Placement {
+        guard let url = url(for: location) else { return .list }
+        let path = url.standardizedFileURL.path
+        if StorageKind.isOnMyIPhoneRoot(path) { return .onMyIPhoneRoot }
+        if StorageKind.isOtherAppFolder(path) { return .appFolder }
+        return .list
+    }
+
+    /// Locations listed on their own in the sidebar.
+    var listedLocations: [Location] { locations.filter { placement(of: $0) == .list } }
+
+    /// The On My iPhone root, if the user added it.
+    var onMyIPhoneRoot: (location: Location, url: URL)? {
+        locations.lazy.compactMap { location -> (Location, URL)? in
+            guard self.placement(of: location) == .onMyIPhoneRoot, let url = self.url(for: location) else { return nil }
+            return (location, url)
+        }.first
+    }
+
+    /// BetterFiles' own folder plus every app folder the user added.
+    var appFolders: [AppFolder] {
+        var result: [AppFolder] = []
+        if var own = FileItem(listingURL: appFolder) {
+            own.name = "BetterFiles"
+            own.isAppFolder = true
+            own.childCount = FileService.visibleChildCount(of: appFolder)
+            result.append(AppFolder(item: own, location: nil))
+        }
+        for location in locations where placement(of: location) == .appFolder {
+            guard let url = url(for: location), var item = FileItem(listingURL: url) else { continue }
+            item.name = displayName(location, url: url)
+            item.isAppFolder = true
+            item.childCount = FileService.visibleChildCount(of: url)
+            result.append(AppFolder(item: item, location: location))
+        }
+        return result
+    }
+
+    /// App folders arrive named "Documents"; show the app's name instead.
+    func displayName(_ location: Location, url: URL) -> String {
+        guard location.name == "Documents" else { return location.name }
+        return Self.appName(for: url) ?? location.name
+    }
+
+    private static func appName(for url: URL) -> String? {
+        guard let name = try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName,
+              name != url.lastPathComponent else { return nil }
+        return name
+    }
+
+    /// Reorders the sidebar list, which leaves out locations merged into On My iPhone.
+    func moveListed(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var listed = listedLocations
+        listed.move(fromOffsets: source, toOffset: destination)
+        locations = locations.filter { placement(of: $0) != .list } + listed
+        save()
+    }
+
     /// Adds a folder picked through the system document picker.
     func add(pickedURL url: URL) {
         let accessing = url.startAccessingSecurityScopedResource()
@@ -77,7 +163,11 @@ final class LocationStore {
             if let existing = locations.firstIndex(where: { resolveWithoutAccess($0)?.standardizedFileURL == url.standardizedFileURL }) {
                 locations[existing].bookmark = bookmark
             } else {
-                locations.append(Location(name: url.lastPathComponent, bookmark: bookmark))
+                let path = url.standardizedFileURL.path
+                let name = StorageKind.isOnMyIPhoneRoot(path) ? "On My iPhone"
+                    : StorageKind.isOtherAppFolder(path) ? (Self.appName(for: url) ?? url.lastPathComponent)
+                    : url.lastPathComponent
+                locations.append(Location(name: name, bookmark: bookmark))
             }
             save()
         } catch {

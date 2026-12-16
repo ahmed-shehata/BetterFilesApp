@@ -9,6 +9,7 @@ struct BetterFilesApp: App {
     init() {
         // Read debug launch flags now: UI test runners relaunch without them.
         _ = FileHasher.debugChunkDelay
+        DemoLocations.installIfRequested(into: locations)
     }
     #endif
 

@@ -90,6 +90,9 @@ struct FileRow: View {
             return relative.isEmpty ? "In this folder" : "In " + relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
         let date = Format.relative(item.modified)
+        if item.isAppFolder {
+            return ["App folder", item.childCountLabel].compactMap { $0 }.joined(separator: " · ")
+        }
         if item.isDirectory {
             guard let count = item.childCountLabel else { return date }
             return date.isEmpty ? count : "\(count) · \(date)"

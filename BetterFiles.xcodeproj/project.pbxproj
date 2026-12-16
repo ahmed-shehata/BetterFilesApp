@@ -12,6 +12,7 @@
 		0B0A7F20DE0780ECE0F4443E /* FolderModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF5C10FFBDAFAD0A799A1C4 /* FolderModel.swift */; };
 		0BE0692B633B6FA2B30DFFF6 /* PLzmaSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 6D4AA01958CBB7B7B0A8ACA9 /* PLzmaSDK */; };
 		0CE0E2838CF462D8F1845AD1 /* ArchiveEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A81F8F7D3A54C79F229F03B /* ArchiveEngine.swift */; };
+		1739DCAC118C4F0F5D43B7C9 /* OnMyIPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5FCCD746DBF6135ABE21997 /* OnMyIPhoneView.swift */; };
 		2508DF62321F70C685A6DEFC /* TransferCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05AA27D4C5AFD35DF2D51840 /* TransferCenter.swift */; };
 		2B1679B3F7FEF54A34AE6970 /* BrowserSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */; };
 		2DEDE25AA7BB3AE8CA202182 /* FileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D91A33101851D06D70244C7 /* FileService.swift */; };
@@ -55,6 +56,7 @@
 		BBC565CD8230D7DAB28F7F32 /* RecentlyDeleted.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeleted.swift; sourceTree = "<group>"; };
 		DA476BE66A322C994B703165 /* BetterFilesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterFilesApp.swift; sourceTree = "<group>"; };
 		DBE5729AB6263C94FBBA4F0D /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		E5FCCD746DBF6135ABE21997 /* OnMyIPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnMyIPhoneView.swift; sourceTree = "<group>"; };
 		E9CC7584FC3FDEFBE2AF3214 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EAF5C10FFBDAFAD0A799A1C4 /* FolderModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderModel.swift; sourceTree = "<group>"; };
 		ECB1153C518B5C10781E9E7E /* FileHasher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileHasher.swift; sourceTree = "<group>"; };
@@ -181,6 +183,7 @@
 				42FBCE2C6FB9E99CC990B4D2 /* InfoView.swift */,
 				92731DD78691A4E0E35EBE3F /* ItemViews.swift */,
 				513D026497B5FCE7FD5C2C7D /* MediaGalleryView.swift */,
+				E5FCCD746DBF6135ABE21997 /* OnMyIPhoneView.swift */,
 				B93C7F76C23ED9FA928E396E /* RecentlyDeletedView.swift */,
 				DBE5729AB6263C94FBBA4F0D /* RootView.swift */,
 				5D65FC52483373D4A2769EF8 /* TransferViews.swift */,
@@ -280,6 +283,7 @@
 				E3E73764AE93C1B98E1F76E6 /* ItemViews.swift in Sources */,
 				E6FC73C0B05BE59FA9CC89E6 /* Location.swift in Sources */,
 				9DFC1B2CFA377565B567AF70 /* MediaGalleryView.swift in Sources */,
+				1739DCAC118C4F0F5D43B7C9 /* OnMyIPhoneView.swift in Sources */,
 				F7755F4D9B6571EAED59AE03 /* RecentlyDeleted.swift in Sources */,
 				5E014D44E0C4489E87F655D2 /* RecentlyDeletedView.swift in Sources */,
 				7539A39A91CB84B25C9A2479 /* RootView.swift in Sources */,
@@ -362,7 +366,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.5.0;
+				MARKETING_VERSION = 0.6.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -447,7 +451,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.5.0;
+				MARKETING_VERSION = 0.6.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

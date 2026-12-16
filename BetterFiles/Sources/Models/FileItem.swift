@@ -18,7 +18,7 @@ struct FileItem: Identifiable, Hashable {
     /// The real URL of the item. For legacy `.name.icloud` placeholders this is
     /// the URL the file will have once downloaded.
     let url: URL
-    let name: String
+    var name: String
     let isDirectory: Bool
     let size: Int64?
     let modified: Date?
@@ -28,6 +28,8 @@ struct FileItem: Identifiable, Hashable {
     let cloud: CloudState
     /// For folders: how many visible items are directly inside (nil if unknown).
     var childCount: Int?
+    /// Another app's folder (or BetterFiles' own) shown inside On My iPhone.
+    var isAppFolder = false
 
     var id: URL { url }
 
@@ -46,6 +48,7 @@ struct FileItem: Identifiable, Hashable {
     }
 
     var symbol: String {
+        if isAppFolder { return "folder.fill.badge.gearshape" }
         if isDirectory { return "folder.fill" }
         guard let type = contentType else { return "doc" }
         if type.conforms(to: .image) { return "photo" }

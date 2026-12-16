@@ -484,3 +484,42 @@ enum SelfTest {
     }
 }
 #endif
+
+#if DEBUG
+/// Debug-only: `-BetterFilesDemoOnMyIPhone` adds a fake On My iPhone root and
+/// two fake app folders (paths shaped like the real ones), so the merged view
+/// can be tried on a Simulator without the system picker.
+enum DemoLocations {
+    static func installIfRequested(into store: LocationStore) {
+        guard ProcessInfo.processInfo.arguments.contains("-BetterFilesDemoOnMyIPhone") else { return }
+        let fm = FileManager.default
+        let base = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Demo", isDirectory: true)
+        try? fm.removeItem(at: base)
+        let root = base.appendingPathComponent("Containers/Shared/AppGroup/DEMO/File Provider Storage", isDirectory: true)
+        let apps = [("VLC", "AAAA"), ("Pages", "BBBB")]
+        do {
+            for folder in ["Downloads", "Scans", "Projects/Old"] {
+                try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+            }
+            try Data("demo".utf8).write(to: root.appendingPathComponent("notes.txt"))
+            for (name, id) in apps {
+                let docs = base.appendingPathComponent("Containers/Data/Application/\(id)/Documents", isDirectory: true)
+                try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+                try Data(name.utf8).write(to: docs.appendingPathComponent("\(name) file.txt"))
+            }
+        } catch {
+            return
+        }
+        // Replace earlier demo entries, then add fresh ones.
+        for location in store.locations where store.url(for: location)?.path.contains("/Caches/Demo/") == true {
+            store.remove(location)
+        }
+        store.add(pickedURL: root)
+        for (name, id) in apps {
+            let docs = base.appendingPathComponent("Containers/Data/Application/\(id)/Documents", isDirectory: true)
+            store.add(pickedURL: docs)
+            if let location = store.locations.last { store.rename(location, to: name) }
+        }
+    }
+}
+#endif

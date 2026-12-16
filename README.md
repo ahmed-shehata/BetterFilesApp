@@ -6,7 +6,7 @@ BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.5)
+## Features (v0.6)
 
 - Add any number of folders as locations (security-scoped bookmarks)
 - Folder rows show how many items each folder contains
@@ -20,6 +20,8 @@ access to it until you remove it.
 - Compress to ZIP or 7z, and uncompress ZIP and 7z archives (tap one to extract it)
 - Get Info with folder sizes and an on-demand SHA-256 checksum
 - Its own folder that also appears in the Files app under On My iPhone
+- On My iPhone works like in Files: device storage with every app folder merged in. iOS only
+  shares the app folders you pick, so a tip at the top lets you add them (several at once)
 
 ### Verified copy and move
 

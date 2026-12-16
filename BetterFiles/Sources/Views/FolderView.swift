@@ -10,8 +10,13 @@ struct PendingTransfer: Identifiable {
 
 struct FolderView: View {
     let route: FolderRoute
+    /// On My iPhone: app folders merged into the listing, like Files does.
+    var appFolders: [LocationStore.AppFolder] = []
+    /// On My iPhone: shows the "add app folders" tip and menu item.
+    var onAddAppFolders: (() -> Void)?
 
     @Environment(TransferCenter.self) private var transfers
+    @Environment(LocationStore.self) private var store
     @State private var model: FolderModel
 
     @AppStorage("sortKey") private var sortKey: SortKey = .name
@@ -33,9 +38,12 @@ struct FolderView: View {
     @State private var pendingTransfer: PendingTransfer?
     @State private var deleteTargets: [URL]?
     @State private var errorMessage: String?
+    @State private var renamingAppFolder: Location?
 
-    init(route: FolderRoute) {
+    init(route: FolderRoute, appFolders: [LocationStore.AppFolder] = [], onAddAppFolders: (() -> Void)? = nil) {
         self.route = route
+        self.appFolders = appFolders
+        self.onAddAppFolders = onAddAppFolders
         _model = State(initialValue: FolderModel(url: route.url))
     }
 
@@ -43,7 +51,11 @@ struct FolderView: View {
     private var isEditing: Bool { editMode.isEditing }
 
     private var visibleItems: [FileItem] {
-        let base = isSearching ? model.searchResults : model.items
+        var base = isSearching ? model.searchResults : model.items
+        if !isSearching {
+            let present = Set(base.map(\.url))
+            base += appFolders.map(\.item).filter { !present.contains($0.url) }
+        }
         let filtered = showHidden ? base : base.filter { !$0.isHidden }
         return FileSorter.sorted(filtered, by: sortKey, ascending: ascending, foldersFirst: foldersFirst && !isSearching)
     }
@@ -94,6 +106,15 @@ struct FolderView: View {
                         perform { _ = try FileService.rename(target, to: name) }
                     }
                 }
+            }
+            .alert("Rename in BetterFiles", isPresented: isPresented($renamingAppFolder)) {
+                TextField("Name", text: $renameText)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    if let renamingAppFolder { store.rename(renamingAppFolder, to: renameText) }
+                }
+            } message: {
+                Text("Only changes how this app's folder is shown here.")
             }
             .alert("New Folder", isPresented: $showNewFolder) {
                 TextField("Name", text: $newFolderName)
@@ -156,12 +177,24 @@ struct FolderView: View {
                     Text("Searching…").foregroundStyle(.secondary)
                 }
             }
+            if let onAddAppFolders, !isSearching, !isEditing {
+                AppFoldersHint(onAdd: onAddAppFolders)
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled()
+            }
             ForEach(visibleItems) { item in
                 listRow(item)
                     .tag(item.url)
+                    .selectionDisabled(item.isAppFolder)
                     .contextMenu { menu(for: item) }
                     .swipeActions(edge: .trailing) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item.url] }
+                        if item.isAppFolder {
+                            if let location = appFolders.first(where: { $0.item.url == item.url })?.location {
+                                Button("Remove", systemImage: "minus.circle", role: .destructive) { store.remove(location) }
+                            }
+                        } else {
+                            Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item.url] }
+                        }
                         Button("Info", systemImage: "info.circle") { infoItem = item }
                             .tint(.gray)
                     }
@@ -185,7 +218,7 @@ struct FolderView: View {
         if isEditing {
             row
         } else if item.isDirectory {
-            NavigationLink(value: FolderRoute(url: item.url, title: item.name, root: route.root)) { row }
+            NavigationLink(value: route(for: item)) { row }
         } else {
             Button { open(item) } label: { row }
                 .foregroundStyle(.primary)
@@ -194,11 +227,15 @@ struct FolderView: View {
 
     private var grid: some View {
         ScrollView {
+            if let onAddAppFolders, !isSearching {
+                AppFoldersHint(onAdd: onAddAppFolders)
+                    .padding([.horizontal, .top])
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 20) {
                 ForEach(visibleItems) { item in
                     Group {
                         if item.isDirectory {
-                            NavigationLink(value: FolderRoute(url: item.url, title: item.name, root: route.root)) {
+                            NavigationLink(value: route(for: item)) {
                                 FileGridCell(item: item)
                             }
                         } else {
@@ -216,8 +253,38 @@ struct FolderView: View {
 
     // MARK: - Menus and toolbar
 
+    /// Folders inside an app folder belong to that app's location.
+    private func route(for item: FileItem) -> FolderRoute {
+        FolderRoute(url: item.url, title: item.name, root: item.isAppFolder ? item.url : route.root)
+    }
+
     @ViewBuilder
     private func menu(for item: FileItem) -> some View {
+        if item.isAppFolder {
+            appFolderMenu(for: item)
+        } else {
+            itemMenu(for: item)
+        }
+    }
+
+    /// An app's own folder can't be moved, renamed or deleted, only shown or hidden.
+    @ViewBuilder
+    private func appFolderMenu(for item: FileItem) -> some View {
+        Button("Get Info", systemImage: "info.circle") { infoItem = item }
+        if let location = appFolders.first(where: { $0.item.url == item.url })?.location {
+            Button("Rename in BetterFiles", systemImage: "pencil") {
+                renameText = item.name
+                renamingAppFolder = location
+            }
+            Divider()
+            Button("Remove from BetterFiles", systemImage: "minus.circle", role: .destructive) {
+                store.remove(location)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func itemMenu(for item: FileItem) -> some View {
         if !item.isDirectory {
             Button("Open", systemImage: "eye") { open(item) }
         }
@@ -270,8 +337,9 @@ struct FolderView: View {
     private var toolbar: some ToolbarContent {
         if isEditing {
             ToolbarItem(placement: .topBarLeading) {
-                Button(selection.count == visibleItems.count ? "Deselect All" : "Select All") {
-                    selection = selection.count == visibleItems.count ? [] : Set(visibleItems.map(\.url))
+                let selectable = visibleItems.filter { !$0.isAppFolder }.map(\.url)
+                Button(selection.count == selectable.count ? "Deselect All" : "Select All") {
+                    selection = selection.count == selectable.count ? [] : Set(selectable)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -310,6 +378,9 @@ struct FolderView: View {
                     Toggle("Folders First", systemImage: "folder", isOn: $foldersFirst)
                     Toggle("Show Hidden Files", systemImage: "eye", isOn: $showHidden)
                     Divider()
+                    if let onAddAppFolders {
+                        Button("Add App Folders…", systemImage: "folder.badge.gearshape") { onAddAppFolders() }
+                    }
                     Button("New Folder", systemImage: "folder.badge.plus") {
                         newFolderName = "New Folder"
                         showNewFolder = true

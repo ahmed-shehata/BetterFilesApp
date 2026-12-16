@@ -8,6 +8,9 @@ struct FolderRoute: Hashable {
     let root: URL
 }
 
+/// The merged On My iPhone view.
+struct OnMyIPhoneRoute: Hashable {}
+
 struct RootView: View {
     @Environment(LocationStore.self) private var store
     @Environment(TransferCenter.self) private var transfers
@@ -19,13 +22,21 @@ struct RootView: View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(store.locations) { location in
+                    NavigationLink(value: OnMyIPhoneRoute()) {
+                        LocationLabel(title: "On My iPhone", subtitle: onMyIPhoneSubtitle, symbol: StorageKind.onDevice.symbol)
+                    }
+                    .accessibilityIdentifier("onMyIPhone")
+                    .moveDisabled(true)
+                    .deleteDisabled(true)
+
+                    let listed = store.listedLocations
+                    ForEach(listed) { location in
                         locationRow(location)
                     }
                     .onDelete { offsets in
-                        offsets.map { store.locations[$0] }.forEach(store.remove)
+                        offsets.map { listed[$0] }.forEach(store.remove)
                     }
-                    .onMove(perform: store.move)
+                    .onMove(perform: store.moveListed)
 
                     Button {
                         showFolderPicker = true
@@ -36,14 +47,7 @@ struct RootView: View {
                 } header: {
                     Text("Locations")
                 } footer: {
-                    Text("Pick any folder in iCloud Drive, On My iPhone, a USB drive or a server. BetterFiles keeps access until you remove it.")
-                }
-
-                Section("On This iPhone") {
-                    NavigationLink(value: FolderRoute(url: store.appFolder, title: "BetterFiles", root: store.appFolder)) {
-                        LocationLabel(title: "BetterFiles", subtitle: "This app's own folder", symbol: StorageKind.appFolder.symbol)
-                    }
-                    .accessibilityIdentifier("appFolder")
+                    Text("Pick any folder in iCloud Drive, On My iPhone, a USB drive or a server. BetterFiles keeps access until you remove it. App folders you add appear inside On My iPhone.")
                 }
 
                 Section {
@@ -68,7 +72,7 @@ struct RootView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if !store.locations.isEmpty { EditButton() }
+                    if !store.listedLocations.isEmpty { EditButton() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Add Folder", systemImage: "plus") { showFolderPicker = true }
@@ -76,6 +80,9 @@ struct RootView: View {
             }
             .navigationDestination(for: FolderRoute.self) { route in
                 FolderView(route: route)
+            }
+            .navigationDestination(for: OnMyIPhoneRoute.self) { _ in
+                OnMyIPhoneView()
             }
             .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
                 switch result {
@@ -102,6 +109,12 @@ struct RootView: View {
         .safeAreaInset(edge: .bottom) {
             TransferBanner()
         }
+    }
+
+    private var onMyIPhoneSubtitle: String {
+        let apps = store.locations.filter { store.placement(of: $0) == .appFolder }.count + 1
+        let folders = apps == 1 ? "1 app folder" : "\(apps) app folders"
+        return store.onMyIPhoneRoot == nil ? "\(folders) · add more inside" : "Device storage and \(folders)"
     }
 
     @ViewBuilder
