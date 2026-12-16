@@ -22,7 +22,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.7.3"
+    MARKETING_VERSION: "0.7.4"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   BetterFiles:
@@ -38,6 +38,8 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: BetterFiles/Info.plist
+        # Private API app-name lookup for direct-install builds. Remove for App Store builds.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PRIVATE_APP_LOOKUP"
         GENERATE_INFOPLIST_FILE: NO
         PRODUCT_NAME: BetterFiles
         TARGETED_DEVICE_FAMILY: "1,2"

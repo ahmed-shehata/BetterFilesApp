@@ -29,6 +29,10 @@ struct InfoView: View {
                     Section("App Folder") {
                         LabeledContent("Name from iOS", value: (try? item.url.resourceValues(forKeys: [.localizedNameKey]).localizedName) ?? "None")
                         LabeledContent("App ID", value: LocationStore.containerBundleID(for: item.url) ?? "Not readable")
+                        let lookup = AppLookup.report(for: item.url)
+                        LabeledContent("App lookup", value: lookup.method)
+                        LabeledContent("Apps visible", value: "\(lookup.appsSeen) (\(lookup.containersSeen) with folders)")
+                        LabeledContent("Matched app", value: lookup.match.map { "\($0.name) (\($0.bundleID))" } ?? "None")
                         Text(item.url.path)
                             .font(.footnote.monospaced())
                             .textSelection(.enabled)

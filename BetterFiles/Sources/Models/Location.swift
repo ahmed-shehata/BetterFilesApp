@@ -164,6 +164,7 @@ final class LocationStore {
             }
         }
         candidates.append { FileManager.default.displayName(atPath: path) }
+        candidates.append { AppLookup.app(for: url)?.name }
         candidates.append { containerAppName(for: url) }
         for candidate in candidates {
             if let name = usable(candidate()) {
