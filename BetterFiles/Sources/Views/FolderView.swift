@@ -232,6 +232,10 @@ struct FolderView: View {
         }
         Button("Move…", systemImage: "folder") { pendingTransfer = PendingTransfer(urls: [item.url], isMove: true) }
         Button("Copy To…", systemImage: "doc.on.doc") { pendingTransfer = PendingTransfer(urls: [item.url], isMove: false) }
+        compressMenu([item.url], in: item.url.deletingLastPathComponent())
+        if !item.isDirectory, ArchiveFormat(url: item.url) != nil {
+            Button("Uncompress", systemImage: "arrow.up.bin") { transfers.uncompress(item.url, root: route.root) }
+        }
         if item.isAvailableLocally {
             ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
         }
@@ -246,6 +250,20 @@ struct FolderView: View {
         }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item.url] }
+    }
+
+    /// "Compress" with a choice of format. The archive goes into `folder`.
+    private func compressMenu(_ urls: [URL], in folder: URL, then done: @escaping () -> Void = {}) -> some View {
+        Menu {
+            ForEach(ArchiveFormat.allCases) { format in
+                Button(format.title) {
+                    transfers.compress(urls, format: format, in: folder, root: route.root)
+                    done()
+                }
+            }
+        } label: {
+            Label("Compress", systemImage: "archivebox")
+        }
     }
 
     @ToolbarContentBuilder
@@ -268,6 +286,9 @@ struct FolderView: View {
                     .disabled(selected.isEmpty)
                 Spacer()
                 Button("Copy", systemImage: "doc.on.doc") { pendingTransfer = PendingTransfer(urls: selected, isMove: false) }
+                    .disabled(selected.isEmpty)
+                Spacer()
+                compressMenu(selected.sorted { $0.lastPathComponent < $1.lastPathComponent }, in: route.url) { endSelection() }
                     .disabled(selected.isEmpty)
                 Spacer()
                 Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = selected }
@@ -307,7 +328,10 @@ struct FolderView: View {
     // MARK: - Actions
 
     private func open(_ item: FileItem) {
-        if item.isMedia {
+        if !item.isDirectory, ArchiveFormat(url: item.url) != nil {
+            // Like Files: tapping an archive extracts it next to itself.
+            transfers.uncompress(item.url, root: route.root)
+        } else if item.isMedia {
             // Every photo and video in this folder (or search), in on-screen order.
             gallery = GalleryLaunch(items: visibleItems.filter(\.isMedia), start: item.url)
         } else if item.isAvailableLocally {

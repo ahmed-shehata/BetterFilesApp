@@ -6,7 +6,7 @@ BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.4)
+## Features (v0.5)
 
 - Add any number of folders as locations (security-scoped bookmarks)
 - Folder rows show how many items each folder contains
@@ -17,6 +17,7 @@ access to it until you remove it.
 - iCloud aware: see what isn't downloaded, download on tap, remove downloads
 - Quick Look previews for documents, swiping between files
 - Rename, duplicate, new folder, move, copy, share and delete, with multi-select
+- Compress to ZIP or 7z, and uncompress ZIP and 7z archives (tap one to extract it)
 - Get Info with folder sizes and an on-demand SHA-256 checksum
 - Its own folder that also appears in the Files app under On My iPhone
 
@@ -44,6 +45,21 @@ a Live Activity on the Lock Screen and in the Dynamic Island, where it can also
 be stopped. A stopped transfer resumes from its journal next time. On earlier
 versions, or when iOS declines the request, the app asks for the usual short
 background time instead.
+
+### Compress and uncompress
+
+Compress any items (or a multi-selection) to ZIP or 7z from the context menu.
+New archives are read back in full and every checksum is checked before the
+archive is kept; extraction checks every checksum too and refuses items that
+would land outside their folder. Work happens in a temporary folder, so a
+stopped or failed run leaves nothing half-written behind. One item extracts as
+itself; several go into a folder named after the archive. Archives use the same
+queue as copies, so they show progress in the Dynamic Island and keep running in
+the background.
+
+Not supported: creating RAR archives (the RAR format's licence only permits
+extracting), password-protected archives, and empty folders inside 7z archives
+(PLzmaSDK stores files only).
 
 ### Recently Deleted
 
@@ -79,6 +95,12 @@ open BetterFiles.xcodeproj
 ```
 
 `Config/Local.xcconfig` is gitignored, so your signing settings stay local.
+
+## Acknowledgements
+
+- [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) (MIT) for ZIP
+- [PLzmaSDK](https://github.com/OlehKulykov/PLzmaSDK) (MIT), based on Igor Pavlov's public-domain
+  [LZMA SDK](https://www.7-zip.org/sdk.html), for 7z
 
 ## License
 

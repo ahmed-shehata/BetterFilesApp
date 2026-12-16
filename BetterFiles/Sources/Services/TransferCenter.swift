@@ -46,6 +46,22 @@ final class TransferCenter {
         pump()
     }
 
+    func compress(_ sources: [URL], format: ArchiveFormat, in folder: URL, root: URL) {
+        var job = TransferJob(operation: .compress, sources: sources.map(\.path), destinationFolder: folder.path,
+                              sourceRoot: root.path, destinationRoot: root.path)
+        job.format = format.rawValue
+        queue.append(job)
+        pump()
+    }
+
+    func uncompress(_ archive: URL, root: URL) {
+        let job = TransferJob(operation: .extract, sources: [archive.path],
+                              destinationFolder: archive.deletingLastPathComponent().path,
+                              sourceRoot: root.path, destinationRoot: root.path)
+        queue.append(job)
+        pump()
+    }
+
     func resume(_ job: TransferJob) {
         interrupted.removeAll { $0.id == job.id }
         queue.append(job)
@@ -73,18 +89,25 @@ final class TransferCenter {
         beginBackgroundExecution(for: job)
 
         let task = Task.detached(priority: .userInitiated) { [weak self] () -> TransferJob? in
-            let engine = TransferEngine(job: job) { progress in
+            let report: (TransferEngine.Progress) -> Void = { progress in
                 Task { @MainActor [weak self] in self?.update(progress) }
             }
+            let runner: JobRunner = job.operation.isArchive
+                ? ArchiveEngine(job: job, onProgress: report)
+                : TransferEngine(job: job, onProgress: report)
             do {
-                return try engine.run()
+                return try await withTaskCancellationHandler {
+                    try runner.run()
+                } onCancel: {
+                    runner.abort()
+                }
             } catch is CancellationError {
                 // Cancelled or out of time: keep the journal for resuming.
-                try? TransferStore.save(engine.job)
+                try? TransferStore.save(runner.job)
                 return nil
             } catch {
                 // Couldn't even plan the job (e.g. a folder into itself): report it.
-                var failed = engine.job
+                var failed = runner.job
                 failed.items.append(TransferItem(kind: .file, source: job.sources.first ?? "", destination: "",
                                                  state: .failed, note: error.localizedDescription))
                 failed.finishedAt = Date()
@@ -122,7 +145,7 @@ final class TransferCenter {
     private func update(_ progress: TransferEngine.Progress) {
         active?.progress = progress
         if #available(iOS 26.0, *), let continued = continued as? ContinuedTransfer {
-            let subtitle = progress.current.isEmpty ? progress.positionText : "\(progress.positionText) · \(progress.current)"
+            let subtitle = progress.current.isEmpty ? progress.positionText : "\(progress.positionText) · \(progress.verb) \(progress.current)"
             continued.update(fraction: progress.overallFraction, subtitle: subtitle)
         }
     }
@@ -159,7 +182,7 @@ final class TransferCenter {
             let summary: String
             if let result {
                 summary = result.failedCount == 0
-                    ? "Done · \(result.doneCount) verified"
+                    ? (result.operation.isArchive ? "Done · checked" : "Done · \(result.doneCount) verified")
                     : "\(result.doneCount) verified, \(result.failedCount) failed"
             } else {
                 summary = "Stopped · open BetterFiles to resume"

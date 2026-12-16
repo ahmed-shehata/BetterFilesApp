@@ -81,11 +81,16 @@ struct TransferBanner: View {
     }
 
     private func detail(_ p: TransferEngine.Progress) -> String {
-        p.current.isEmpty ? p.positionText : "\(p.positionText) · Verifying \(p.current)"
+        p.current.isEmpty ? p.positionText : "\(p.positionText) · \(p.verb) \(p.current)"
     }
 
     private func summary(_ job: TransferJob) -> String {
         let files = job.items.filter { $0.kind != .directory }
+        if job.operation.isArchive {
+            if let failed = files.first(where: { $0.state == .failed }) { return failed.note ?? "Failed" }
+            let name = files.first.map { URL(fileURLWithPath: $0.destination).lastPathComponent } ?? ""
+            return job.operation == .compress ? "Created \(name), checked" : "Extracted to \(name)"
+        }
         if job.failedCount == 0, !files.isEmpty, files.allSatisfy({ $0.kind == .rename }) {
             return files.count == 1 ? "Moved instantly within this location" : "\(files.count) items moved instantly within this location"
         }

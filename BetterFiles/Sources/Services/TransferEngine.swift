@@ -36,6 +36,12 @@ struct TransferItem: Codable, Identifiable, Hashable {
 struct TransferJob: Codable, Identifiable, Hashable {
     enum Operation: String, Codable {
         case copy, move, duplicate
+        /// Make an archive (`format`) of `sources` in `destinationFolder`.
+        case compress
+        /// Extract the archive in `sources[0]` into `destinationFolder`.
+        case extract
+
+        var isArchive: Bool { self == .compress || self == .extract }
     }
 
     var id = UUID()
@@ -44,6 +50,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var destinationFolder: String
     var sourceRoot: String
     var destinationRoot: String
+    /// Archive format for `.compress` (an `ArchiveFormat` raw value).
+    var format: String?
     var items: [TransferItem] = []
     var planned = false
     var createdAt = Date()
@@ -58,6 +66,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
         case .copy: return "Copy \(count) to \(folder)"
         case .move: return "Move \(count) to \(folder)"
         case .duplicate: return "Duplicate \(count)"
+        case .compress: return "Compress \(count) to \(ArchiveFormat(rawValue: format ?? "")?.title ?? "ZIP")"
+        case .extract: return "Uncompress \(count)"
         }
     }
 
@@ -147,6 +157,8 @@ final class TransferEngine {
         /// Size of the file being worked on, and how far through it we are (0...1).
         var currentSize: Int64 = 0
         var currentFraction: Double = 0
+        /// What is happening to `current` ("Verifying", "Compressing"...).
+        var verb = "Verifying"
 
         /// Overall progress, including the part of the current file already done.
         var overallFraction: Double {

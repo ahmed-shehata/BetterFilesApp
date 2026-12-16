@@ -1,0 +1,23 @@
+{
+  "originHash" : "cb212f89077c3e0712b6ef999f9a5086412ffcd9226e184d42ddc60327fd8562",
+  "pins" : [
+    {
+      "identity" : "plzmasdk",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/OlehKulykov/PLzmaSDK",
+      "state" : {
+        "revision" : "4dbac7ac03ffd7f69ea5b03ec149683a351c37a9"
+      }
+    },
+    {
+      "identity" : "zipfoundation",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/weichsel/ZIPFoundation",
+      "state" : {
+        "revision" : "e7048f0569f0ba37df26f8357f560b9d25e9a284",
+        "version" : "0.9.21"
+      }
+    }
+  ],
+  "version" : 3
+}

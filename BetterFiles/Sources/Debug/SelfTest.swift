@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import ZIPFoundation
 
 /// End-to-end checks for the transfer engine and Recently Deleted, run on a
 /// device or Simulator with the launch argument `-BetterFilesSelfTest`.
@@ -58,6 +59,13 @@ enum SelfTest {
             ("folder into itself is refused", intoItself),
             ("keeps modification date", keepsDates),
             ("200 MB move with flat memory", largeFileMemory),
+            ("zip round trip", { try archiveRoundTrip(.zip) }),
+            ("7z round trip", { try archiveRoundTrip(.sevenZip) }),
+            ("several items extract into a folder", severalItems),
+            ("corrupted zip is refused", { try corruptedArchive(.zip) }),
+            ("corrupted 7z is refused", { try corruptedArchive(.sevenZip) }),
+            ("zip path escape is refused", zipEscape),
+            ("cancelled compress leaves nothing", cancelledCompress),
         ]
 
         for (name, body) in cases {
@@ -106,7 +114,123 @@ enum SelfTest {
         return saved
     }
 
+    private static func archiveJob(_ op: TransferJob.Operation, _ sources: [URL], format: ArchiveFormat? = nil) -> TransferJob {
+        var job = TransferJob(operation: op, sources: sources.map(\.path),
+                              destinationFolder: sources[0].deletingLastPathComponent().path,
+                              sourceRoot: a.path, destinationRoot: a.path)
+        job.format = format?.rawValue
+        return job
+    }
+
+    /// Relative path -> SHA-256 for every file under `folder` (folders as "dir").
+    private static func snapshot(_ folder: URL) throws -> [String: String] {
+        var result: [String: String] = [:]
+        for relative in fm.enumerator(atPath: folder.path)?.allObjects as? [String] ?? [] {
+            let url = folder.appendingPathComponent(relative)
+            var isDirectory: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDirectory)
+            result[relative] = isDirectory.boolValue ? "dir" : try FileHasher.sha256(of: url).hash
+        }
+        return result
+    }
+
+    private static func makeTree(_ root: URL) throws {
+        try write("top", root.appendingPathComponent("top.txt"))
+        try write("deep", root.appendingPathComponent("Sub/Deeper/deep.txt"))
+        try fm.createDirectory(at: root.appendingPathComponent("Empty"), withIntermediateDirectories: true)
+        var bytes = [UInt8](repeating: 0, count: 3_000_000)
+        for index in bytes.indices { bytes[index] = UInt8.random(in: 0...255) }
+        try Data(bytes).write(to: root.appendingPathComponent("Sub/random.bin"))
+    }
+
     // MARK: - Cases
+
+    private static func archiveRoundTrip(_ format: ArchiveFormat) throws -> String {
+        let tree = a.appendingPathComponent("Tree", isDirectory: true)
+        try makeTree(tree)
+        let expected = try snapshot(tree)
+        // BetterFiles' own files and Finder junk stay out.
+        try write("x", tree.appendingPathComponent(".bf-removing-x"))
+        try write("x", tree.appendingPathComponent(".DS_Store"))
+
+        let made = try ArchiveEngine(job: archiveJob(.compress, [tree], format: format)).run()
+        try expect(made.failedCount == 0, "compress failed: \(made.items.map { $0.note ?? "" })")
+        let archive = a.appendingPathComponent("Tree.\(format.fileExtension)")
+        try expect(fm.fileExists(atPath: archive.path), "no archive")
+        try fm.moveItem(at: tree, to: a.appendingPathComponent("Original"))
+
+        let opened = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
+        try expect(opened.failedCount == 0, "extract failed: \(opened.items.map { $0.note ?? "" })")
+        var actual = try snapshot(tree)
+        if format == .sevenZip {
+            // 7z (PLzmaSDK) stores files only: empty folders aren't kept.
+            try expect(actual["Empty"] == nil, "unexpected empty folder")
+            actual["Empty"] = "dir"
+        }
+        try expect(actual == expected, "contents differ: \(Set(actual.keys).symmetricDifference(expected.keys).sorted())")
+        let size = (try? archive.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return "\(expected.count) entries identical, archive \(size / 1024) KB"
+    }
+
+    private static func severalItems() throws -> String {
+        let one = a.appendingPathComponent("one.txt"), two = a.appendingPathComponent("two.txt")
+        try write("1", one)
+        try write("2", two)
+        let made = try ArchiveEngine(job: archiveJob(.compress, [one, two], format: .zip)).run()
+        try expect(made.failedCount == 0, "compress failed")
+        let archive = a.appendingPathComponent("Archive.zip")
+        let opened = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
+        try expect(opened.failedCount == 0, "extract failed")
+        try expect(read(a.appendingPathComponent("Archive/one.txt")) == "1", "one missing")
+        try expect(read(a.appendingPathComponent("Archive/two.txt")) == "2", "two missing")
+        return "ok"
+    }
+
+    private static func corruptedArchive(_ format: ArchiveFormat) throws -> String {
+        let tree = a.appendingPathComponent("Tree", isDirectory: true)
+        try makeTree(tree)
+        _ = try ArchiveEngine(job: archiveJob(.compress, [tree], format: format)).run()
+        try fm.removeItem(at: tree)
+        let archive = a.appendingPathComponent("Tree.\(format.fileExtension)")
+        var data = try Data(contentsOf: archive)
+        let middle = data.count / 2
+        data[middle] ^= 0xFF
+        data[middle + 1] ^= 0xFF
+        try data.write(to: archive)
+        let opened = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
+        try expect(opened.failedCount == 1, "corruption not detected")
+        let left = try fm.contentsOfDirectory(atPath: a.path)
+        try expect(left == [archive.lastPathComponent], "partial output left: \(left)")
+        return opened.items.first?.note ?? ""
+    }
+
+    private static func zipEscape() throws -> String {
+        let archive = a.appendingPathComponent("evil.zip")
+        let zip = try Archive(url: archive, accessMode: .create)
+        let payload = Data("gotcha".utf8)
+        try zip.addEntry(with: "../escaped.txt", type: .file, uncompressedSize: Int64(payload.count)) { position, size in
+            payload.subdata(in: Int(position)..<Int(position) + size)
+        }
+        let opened = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
+        try expect(opened.failedCount == 1, "escape not refused")
+        try expect(!fm.fileExists(atPath: base.appendingPathComponent("escaped.txt").path), "file escaped")
+        return opened.items.first?.note ?? ""
+    }
+
+    private static func cancelledCompress() throws -> String {
+        let tree = a.appendingPathComponent("Tree", isDirectory: true)
+        try makeTree(tree)
+        let engine = ArchiveEngine(job: archiveJob(.compress, [tree], format: .sevenZip))
+        engine.abort()
+        do {
+            _ = try engine.run()
+            throw Failure(description: "not cancelled")
+        } catch is CancellationError {}
+        let left = try fm.contentsOfDirectory(atPath: a.path)
+        try expect(left == ["Tree"], "left behind: \(left)")
+        TransferStore.discard(engine.job)
+        return "ok"
+    }
 
     private static func verifiedCopy() throws -> String {
         let source = a.appendingPathComponent("photo.txt")
