@@ -7,10 +7,6 @@ struct OnMyIPhoneView: View {
     @Environment(LocationStore.self) private var store
     @Environment(TransferCenter.self) private var transfers
     @State private var showPicker = false
-    @State private var naming: Location?
-    @State private var nameText = ""
-    /// Folders the user chose to name later; asked again next launch.
-    @State private var skipped: Set<UUID> = []
 
     var body: some View {
         let appFolders = store.appFolders
@@ -23,61 +19,12 @@ struct OnMyIPhoneView: View {
                 appFoldersOnly(appFolders)
             }
         }
-        .onAppear(perform: askForNextName)
-        .onChange(of: store.locations) { askForNextName() }
-        .alert("Which app is this?", isPresented: Binding(
-            get: { naming != nil },
-            set: { if !$0 { naming = nil; askForNextNameSoon() } }
-        )) {
-            TextField("App name", text: $nameText)
-            Button("Later", role: .cancel) {
-                if let naming { skipped.insert(naming.id) }
-            }
-            Button("Save") {
-                if let naming { store.rename(naming, to: nameText) }
-            }
-        } message: {
-            Text(namingMessage)
-        }
         .fileImporter(isPresented: $showPicker, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): urls.forEach(store.add(pickedURL:))
             case .failure(let error): store.lastError = error.localizedDescription
             }
         }
-    }
-
-    // MARK: - Naming app folders
-
-    /// iOS names every app's folder "Documents" and doesn't let other apps see
-    /// which app it belongs to, so ask the user once per folder.
-    private func askForNextName() {
-        guard naming == nil, let next = store.unnamedAppFolders.first(where: { !skipped.contains($0.id) }) else { return }
-        nameText = ""
-        naming = next
-    }
-
-    /// Lets the previous alert finish dismissing before showing the next one.
-    private func askForNextNameSoon() {
-        Task {
-            try? await Task.sleep(for: .milliseconds(500))
-            askForNextName()
-        }
-    }
-
-    private var namingMessage: String {
-        var text = "iOS calls every app's folder “Documents”. Name it so you can tell them apart."
-        if let naming, let url = store.url(for: naming) {
-            let names = ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [])
-                .filter { !$0.hasPrefix(".") }
-                .sorted()
-            if !names.isEmpty {
-                text += "\n\nIt contains: " + names.prefix(3).joined(separator: ", ") + (names.count > 3 ? "…" : "")
-            } else {
-                text += "\n\nIt's empty."
-            }
-        }
-        return text
     }
 
     /// Before the On My iPhone root itself has been added.
