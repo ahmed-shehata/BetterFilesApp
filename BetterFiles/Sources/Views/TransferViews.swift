@@ -77,13 +77,11 @@ struct TransferBanner: View {
     }
 
     private func fraction(_ p: TransferEngine.Progress) -> Double {
-        if p.bytesTotal > 0 { return min(1, Double(p.bytesDone) / Double(p.bytesTotal)) }
-        return p.filesTotal > 0 ? Double(p.filesDone) / Double(p.filesTotal) : 0
+        p.overallFraction
     }
 
     private func detail(_ p: TransferEngine.Progress) -> String {
-        let files = "\(p.filesDone) of \(p.filesTotal)"
-        return p.current.isEmpty ? files : "\(files) · Verifying \(p.current)"
+        p.current.isEmpty ? p.positionText : "\(p.positionText) · Verifying \(p.current)"
     }
 
     private func summary(_ job: TransferJob) -> String {

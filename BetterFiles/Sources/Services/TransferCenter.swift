@@ -1,6 +1,11 @@
 import Foundation
 import Observation
 import UIKit
+import os
+
+extension Logger {
+    static let transfers = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BetterFiles", category: "transfers")
+}
 
 /// Queues and runs transfer jobs one at a time in the background, and keeps
 /// interrupted jobs so they can be resumed.
@@ -21,6 +26,9 @@ final class TransferCenter {
     private var queue: [TransferJob] = []
     private var work: Task<TransferJob?, Never>?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// iOS 26+ continued-processing task (system Live Activity). Stored untyped
+    /// because the class is only available on iOS 26.
+    private var continued: AnyObject?
 
     init() {
         interrupted = TransferStore.unfinished()
@@ -62,14 +70,11 @@ final class TransferCenter {
         let job = queue.removeFirst()
         active = Active(job: job, progress: TransferEngine.Progress())
         lastFinished = nil
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BetterFiles transfer") { [weak self] in
-            // Out of background time: stop cleanly; the journal lets it resume.
-            Task { @MainActor in self?.work?.cancel() }
-        }
+        beginBackgroundExecution(for: job)
 
         let task = Task.detached(priority: .userInitiated) { [weak self] () -> TransferJob? in
             let engine = TransferEngine(job: job) { progress in
-                Task { @MainActor [weak self] in self?.active?.progress = progress }
+                Task { @MainActor [weak self] in self?.update(progress) }
             }
             do {
                 return try engine.run()
@@ -110,10 +115,69 @@ final class TransferCenter {
         active = nil
         work = nil
         revision += 1
+        endBackgroundExecution(result: result)
+        pump()
+    }
+
+    private func update(_ progress: TransferEngine.Progress) {
+        active?.progress = progress
+        if #available(iOS 26.0, *), let continued = continued as? ContinuedTransfer {
+            let subtitle = progress.current.isEmpty ? progress.positionText : "\(progress.positionText) · \(progress.current)"
+            continued.update(fraction: progress.overallFraction, subtitle: subtitle)
+        }
+    }
+
+    // MARK: - Background execution
+
+    /// Prefers iOS 26's continued processing (keeps running, system Live
+    /// Activity with progress and cancel). Otherwise asks for the usual short
+    /// background time; if that runs out the job stops and can be resumed.
+    private func beginBackgroundExecution(for job: TransferJob) {
+        if #available(iOS 26.0, *),
+           let task = ContinuedTransfer.begin(for: job, onExpire: { [weak self] in
+               Task { @MainActor in self?.work?.cancel() }
+           }) {
+            continued = task
+            Logger.transfers.notice("Started \(job.title, privacy: .public) with continued processing")
+            return
+        }
+        Logger.transfers.notice("Started \(job.title, privacy: .public) with short background time")
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BetterFiles transfer") { [weak self] in
+            // Out of background time: stop cleanly; the journal lets it resume.
+            Task { @MainActor in self?.work?.cancel() }
+        }
+    }
+
+    private func endBackgroundExecution(result: TransferJob?) {
+        if let result {
+            let seconds = (result.finishedAt ?? Date()).timeIntervalSince(result.createdAt)
+            Logger.transfers.notice("Finished \(result.doneCount) done, \(result.failedCount) failed in \(seconds, format: .fixed(precision: 1))s")
+        } else {
+            Logger.transfers.notice("Stopped; journal kept for resume")
+        }
+        if #available(iOS 26.0, *), let task = continued as? ContinuedTransfer {
+            let summary: String
+            if let result {
+                summary = result.failedCount == 0
+                    ? "Done · \(result.doneCount) verified"
+                    : "\(result.doneCount) verified, \(result.failedCount) failed"
+            } else {
+                summary = "Stopped · open BetterFiles to resume"
+            }
+            task.finish(success: result != nil && result?.failedCount == 0, summary: summary)
+        }
+        continued = nil
         if backgroundTask != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
         }
-        pump()
+    }
+}
+
+extension TransferEngine.Progress {
+    /// "3 of 4" while the third file is being worked on; "4 of 4" once done.
+    var positionText: String {
+        let position = current.isEmpty ? filesDone : min(filesDone + 1, max(filesTotal, 1))
+        return "\(position) of \(filesTotal)"
     }
 }

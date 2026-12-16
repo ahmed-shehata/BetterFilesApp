@@ -144,6 +144,19 @@ final class TransferEngine {
         var bytesDone: Int64 = 0
         var bytesTotal: Int64 = 0
         var current = ""
+        /// Size of the file being worked on, and how far through it we are (0...1).
+        var currentSize: Int64 = 0
+        var currentFraction: Double = 0
+
+        /// Overall progress, including the part of the current file already done.
+        var overallFraction: Double {
+            if bytesTotal > 0 {
+                let done = Double(bytesDone) + Double(currentSize) * currentFraction
+                return min(1, done / Double(bytesTotal))
+            }
+            guard filesTotal > 0 else { return 0 }
+            return min(1, (Double(filesDone) + currentFraction) / Double(filesTotal))
+        }
     }
 
     private(set) var job: TransferJob
@@ -154,6 +167,12 @@ final class TransferEngine {
     var forceVerifiedCopy = false
     var hookAfterCopy: ((URL) throws -> Void)?
     var hookAfterVerify: ((TransferItem) throws -> Void)?
+
+    // Progress within the current file: every hash pass and the copy is a phase.
+    private var progress = Progress()
+    private var phase = 0
+    private var phases = 1
+    private var lastReport = Date.distantPast
 
     init(job: TransferJob, onProgress: @escaping (Progress) -> Void = { _ in }) {
         self.job = job
@@ -167,8 +186,10 @@ final class TransferEngine {
             job.planned = true
             try TransferStore.save(job)
         }
-        var progress = Progress(filesTotal: job.fileCount, bytesTotal: job.totalBytes)
+        progress = Progress(filesTotal: job.fileCount, bytesTotal: job.totalBytes)
         progress.filesDone = job.items.filter { $0.kind != .directory && ($0.state == .done || $0.state == .failed) }.count
+        progress.bytesDone = job.items.filter { $0.kind == .file && ($0.state == .done || $0.state == .failed) }
+            .reduce(0) { $0 + $1.size }
 
         for index in job.items.indices {
             let item = job.items[index]
@@ -176,7 +197,12 @@ final class TransferEngine {
             if Task.isCancelled { try TransferStore.save(job); throw CancellationError() }
 
             progress.current = URL(fileURLWithPath: item.source).lastPathComponent
-            onProgress(progress)
+            progress.currentSize = item.kind == .file ? item.size : 0
+            progress.currentFraction = 0
+            phase = 0
+            // Copy: hash, copy, read back. Move adds: re-hash, hash in quarantine.
+            phases = job.isMove ? 5 : 3
+            report(force: true)
             do {
                 switch item.kind {
                 case .directory: try runDirectory(index)
@@ -195,13 +221,40 @@ final class TransferEngine {
                 progress.filesDone += 1
                 progress.bytesDone += item.kind == .file ? job.items[index].size : 0
             }
-            onProgress(progress)
+            progress.currentSize = 0
+            progress.currentFraction = 0
+            report(force: true)
         }
 
         if job.isMove { removeEmptySourceFolders() }
         job.finishedAt = Date()
         try TransferStore.finish(job)
         return job
+    }
+
+    // MARK: - Progress
+
+    /// Sends progress at most 5 times a second (always when `force`).
+    private func report(force: Bool = false) {
+        let now = Date()
+        guard force || now.timeIntervalSince(lastReport) >= 0.2 else { return }
+        lastReport = now
+        onProgress(progress)
+    }
+
+    private func advance(phaseFraction: Double) {
+        let fraction = (Double(phase) + min(1, phaseFraction)) / Double(max(phases, 1))
+        progress.currentFraction = min(1, max(progress.currentFraction, fraction))
+        report()
+    }
+
+    /// Coordinated hash that reports progress as one phase of the current file.
+    private func hash(_ url: URL) throws -> FileHasher.Digest {
+        let size = max(progress.currentSize, 1)
+        defer { phase += 1; advance(phaseFraction: 0) }
+        return try FileHasher.coordinatedSHA256(of: url) { [self] bytes in
+            advance(phaseFraction: Double(bytes) / Double(size))
+        }
     }
 
     // MARK: - Planning
@@ -307,9 +360,10 @@ final class TransferEngine {
 
         if job.items[index].state == .pending {
             guard fm.fileExists(atPath: source.path) else { throw TransferError.missingSource }
-            let original = try FileHasher.coordinatedSHA256(of: source)
+            let original = try hash(source)
             job.items[index].sha256 = original.hash
             job.items[index].size = original.size
+            progress.currentSize = original.size
 
             if fm.fileExists(atPath: target.path) {
                 // Left by an interrupted run. Keep it if it's already identical.
@@ -323,7 +377,7 @@ final class TransferEngine {
                 try copy(source, to: target, size: original.size)
             }
 
-            let readBack = try FileHasher.coordinatedSHA256(of: target)
+            let readBack = try hash(target)
             guard readBack == original else {
                 _ = try? RecentlyDeleted.trash(target, root: URL(fileURLWithPath: job.destinationRoot))
                 throw TransferError.verificationFailed
@@ -341,6 +395,7 @@ final class TransferEngine {
 
     private func copy(_ source: URL, to target: URL, size: Int64) throws {
         try checkSpace(for: size, at: target.deletingLastPathComponent())
+        defer { phase += 1; advance(phaseFraction: 0) }
         try FileService.coordinateCopy(from: source, to: target)
         // Keep the original's dates on our own new copy.
         if let attributes = try? fm.attributesOfItem(atPath: source.path),
@@ -357,7 +412,7 @@ final class TransferEngine {
             guard try FileHasher.coordinatedSHA256(of: target).hash == expected else { throw TransferError.verificationFailed }
             return
         }
-        guard try FileHasher.coordinatedSHA256(of: source).hash == expected else { throw TransferError.sourceChanged }
+        guard try hash(source).hash == expected else { throw TransferError.sourceChanged }
 
         let quarantine = source.deletingLastPathComponent()
             .appendingPathComponent(".bf-removing-\(UUID().uuidString.prefix(8))-\(source.lastPathComponent)")
@@ -365,7 +420,7 @@ final class TransferEngine {
         try TransferStore.save(job)
         try FileService.coordinateMove(from: source, to: quarantine)
         do {
-            guard try FileHasher.coordinatedSHA256(of: quarantine).hash == expected else { throw TransferError.sourceChanged }
+            guard try hash(quarantine).hash == expected else { throw TransferError.sourceChanged }
             try FileService.coordinateRemove(quarantine)
         } catch {
             _ = try? FileService.coordinateMove(from: quarantine, to: source)

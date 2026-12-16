@@ -5,6 +5,13 @@ struct BetterFilesApp: App {
     @State private var locations = LocationStore()
     @State private var transfers = TransferCenter()
 
+    #if DEBUG
+    init() {
+        // Read debug launch flags now: UI test runners relaunch without them.
+        _ = FileHasher.debugChunkDelay
+    }
+    #endif
+
     var body: some Scene {
         WindowGroup {
             RootView()

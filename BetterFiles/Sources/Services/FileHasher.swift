@@ -10,10 +10,23 @@ enum FileHasher {
         let size: Int64
     }
 
+    #if DEBUG
+    /// Debug-only: pause per chunk so long transfers can be tested. Launch once
+    /// with `-BetterFilesSlowTransfers` (remembered, because UI test runners
+    /// relaunch the app without arguments) and `-BetterFilesFastTransfers` to undo.
+    static let debugChunkDelay: useconds_t = {
+        let key = "debug.slowTransfers"
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-BetterFilesSlowTransfers") { UserDefaults.standard.set(true, forKey: key) }
+        if arguments.contains("-BetterFilesFastTransfers") { UserDefaults.standard.removeObject(forKey: key) }
+        return UserDefaults.standard.bool(forKey: key) ? 150_000 : 0
+    }()
+    #endif
+
     /// Hashes a file. Each chunk is read inside an autorelease pool so memory
     /// doesn't grow with the file size (large files would otherwise get the app
     /// killed by the system).
-    static func sha256(of url: URL) throws -> Digest {
+    static func sha256(of url: URL, progress: ((Int64) -> Void)? = nil) throws -> Digest {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
@@ -26,6 +39,10 @@ enum FileHasher {
                 return false
             }
             if finished { break }
+            progress?(total)
+            #if DEBUG
+            if debugChunkDelay > 0 { usleep(debugChunkDelay) }
+            #endif
             if Task.isCancelled { throw CancellationError() }
         }
         let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -34,11 +51,11 @@ enum FileHasher {
 
     /// Hashes a file under a coordinated read, so cloud providers deliver
     /// the real contents (downloading placeholders first if needed).
-    static func coordinatedSHA256(of url: URL) throws -> Digest {
+    static func coordinatedSHA256(of url: URL, progress: ((Int64) -> Void)? = nil) throws -> Digest {
         var coordinationError: NSError?
         var result: Result<Digest, Error> = .failure(CocoaError(.fileReadUnknown))
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
-            result = Result { try sha256(of: readURL) }
+            result = Result { try sha256(of: readURL, progress: progress) }
         }
         if let coordinationError { throw coordinationError }
         return try result.get()

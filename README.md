@@ -6,7 +6,7 @@ BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.3)
+## Features (v0.4)
 
 - Add any number of folders as locations (security-scoped bookmarks)
 - Folder rows show how many items each folder contains
@@ -36,6 +36,15 @@ time or is killed resumes where it left off. A partial copy left by a crash is
 replaced, never trusted. Each finished transfer leaves a receipt with every
 file's checksum in Activity. Moves inside one location are instant renames.
 
+### Keeps going in the background
+
+On iOS 26 and later, copies, moves and duplicates run as a continued
+processing task: you can leave the app and iOS shows the transfer's progress as
+a Live Activity on the Lock Screen and in the Dynamic Island, where it can also
+be stopped. A stopped transfer resumes from its journal next time. On earlier
+versions, or when iOS declines the request, the app asks for the usual short
+background time instead.
+
 ### Recently Deleted
 
 Deleting never erases. Items move to a hidden folder at the root of their own
@@ -47,7 +56,8 @@ them or delete them forever. Restoring recreates missing folders.
 Debug builds include an end-to-end self-test of the transfer engine and Recently
 Deleted (crashes mid-move, corruption, source edits, partial copies, memory use
 on a 200 MB file). Launch with `-BetterFilesSelfTest`; results are written to
-`Documents/selftest.json`.
+`Documents/selftest.json`. To watch long transfers, launch once with
+`-BetterFilesSlowTransfers` (remembered until `-BetterFilesFastTransfers`).
 
 ## How access works
 
