@@ -134,6 +134,14 @@ final class LocationStore {
         return result
     }
 
+    /// App folders still called "Documents", which the user hasn't named yet.
+    var unnamedAppFolders: [Location] {
+        locations.filter { location in
+            guard placement(of: location) == .appFolder, let url = url(for: location) else { return false }
+            return displayName(location, url: url) == "Documents"
+        }
+    }
+
     /// App folders arrive named "Documents"; show the app's name instead.
     func displayName(_ location: Location, url: URL) -> String {
         guard location.name == "Documents" else { return location.name }

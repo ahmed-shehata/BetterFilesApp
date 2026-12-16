@@ -591,7 +591,9 @@ enum DemoLocations {
         let base = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Demo", isDirectory: true)
         try? fm.removeItem(at: base)
         let root = base.appendingPathComponent("Containers/Shared/AppGroup/DEMO/File Provider Storage", isDirectory: true)
-        let apps = [("VLC", "AAAA"), ("Pages", "BBBB")]
+        let apps = [("VLC", "AAAA"), ("Pages", "BBBB"), ("Infuse", "CCCC")]
+        /// Left as "Documents", like a freshly added real app folder.
+        let unnamed = "Infuse"
         do {
             for folder in ["Downloads", "Scans", "Projects/Old"] {
                 try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
@@ -600,7 +602,7 @@ enum DemoLocations {
             for (name, id) in apps {
                 let docs = base.appendingPathComponent("Containers/Data/Application/\(id)/Documents", isDirectory: true)
                 try fm.createDirectory(at: docs, withIntermediateDirectories: true)
-                try Data(name.utf8).write(to: docs.appendingPathComponent("\(name) file.txt"))
+                try Data(name.utf8).write(to: docs.appendingPathComponent(name == unnamed ? "Movie.mkv" : "\(name) file.txt"))
             }
         } catch {
             return
@@ -613,7 +615,7 @@ enum DemoLocations {
         for (name, id) in apps {
             let docs = base.appendingPathComponent("Containers/Data/Application/\(id)/Documents", isDirectory: true)
             store.add(pickedURL: docs)
-            if let location = store.locations.last { store.rename(location, to: name) }
+            if name != unnamed, let location = store.locations.last { store.rename(location, to: name) }
         }
     }
 }

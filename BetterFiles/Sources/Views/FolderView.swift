@@ -233,7 +233,7 @@ struct FolderView: View {
             ForEach(visibleItems) { item in
                 listRow(item)
                     .tag(item.url)
-                    .selectionDisabled(item.isAppFolder)
+                    .selectionDisabled(isEditing && item.isAppFolder)
                     .contextMenu { menu(for: item) }
                     .swipeActions(edge: .trailing) {
                         if item.isAppFolder {
