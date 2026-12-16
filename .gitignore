@@ -13,3 +13,7 @@ Config/Local.xcconfig
 
 # macOS
 .DS_Store
+
+# Local package build output
+Packages/*/.build/
+Packages/*/.swiftpm/

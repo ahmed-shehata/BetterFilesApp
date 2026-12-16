@@ -52,6 +52,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var destinationRoot: String
     /// Archive format for `.compress` (an `ArchiveFormat` raw value).
     var format: String?
+    /// Archive jobs with a password. The password itself is never saved.
+    var isProtected: Bool?
     var items: [TransferItem] = []
     var planned = false
     var createdAt = Date()
@@ -66,7 +68,9 @@ struct TransferJob: Codable, Identifiable, Hashable {
         case .copy: return "Copy \(count) to \(folder)"
         case .move: return "Move \(count) to \(folder)"
         case .duplicate: return "Duplicate \(count)"
-        case .compress: return "Compress \(count) to \(ArchiveFormat(rawValue: format ?? "")?.title ?? "ZIP")"
+        case .compress:
+            let lock = isProtected == true ? " with password" : ""
+            return "Compress \(count) to \(ArchiveFormat(rawValue: format ?? "")?.title ?? "ZIP")\(lock)"
         case .extract: return "Uncompress \(count)"
         }
     }

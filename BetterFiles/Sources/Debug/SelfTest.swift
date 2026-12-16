@@ -66,6 +66,26 @@ enum SelfTest {
             ("corrupted 7z is refused", { try corruptedArchive(.sevenZip) }),
             ("zip path escape is refused", zipEscape),
             ("cancelled compress leaves nothing", cancelledCompress),
+            ("zip with password", { try passwordRoundTrip(.zip) }),
+            ("7z with password hides names", { try passwordRoundTrip(.sevenZip) }),
+            ("rar extract", { try rar("test.rar") { _ in "ok" } }),
+            ("rar with password", rarPassword),
+            ("rar with encrypted names", { try rar("encrypted-header.rar", password: "password") { folder in
+                try expect(fm.fileExists(atPath: folder.appendingPathComponent("encrypted-header/LICENSE.txt").path), "missing file")
+                return "ok"
+            } }),
+            ("rar bad checksum is refused", { try rarFails("badcrc.rar", expecting: .damaged) }),
+            ("rar multi-part", { try rar("volumes.part1.rar") { folder in
+                let size = (try? folder.appendingPathComponent("1024px-1000_years_Old_Thanjavur_Brihadeeshwara_Temple_View_at_Sunrise.jpg")
+                    .resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                try expect(size == 179_439, "size \(size)")
+                return "5 parts joined"
+            } }),
+            ("rar later part is refused", { try rarFails("volumes.part2.rar", expecting: .notFirstVolume) }),
+            ("rar unicode names", { try rar("multibyte.rar") { folder in
+                try expect(read(folder.appendingPathComponent("アーカイブ/フォルダ/サンプル.txt")) != nil, "missing")
+                return "ok"
+            } }),
         ]
 
         for (name, body) in cases {
@@ -161,12 +181,7 @@ enum SelfTest {
 
         let opened = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
         try expect(opened.failedCount == 0, "extract failed: \(opened.items.map { $0.note ?? "" })")
-        var actual = try snapshot(tree)
-        if format == .sevenZip {
-            // 7z (PLzmaSDK) stores files only: empty folders aren't kept.
-            try expect(actual["Empty"] == nil, "unexpected empty folder")
-            actual["Empty"] = "dir"
-        }
+        let actual = try snapshot(tree)
         try expect(actual == expected, "contents differ: \(Set(actual.keys).symmetricDifference(expected.keys).sorted())")
         let size = (try? archive.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         return "\(expected.count) entries identical, archive \(size / 1024) KB"
@@ -230,6 +245,86 @@ enum SelfTest {
         try expect(left == ["Tree"], "left behind: \(left)")
         TransferStore.discard(engine.job)
         return "ok"
+    }
+
+    private static func passwordRoundTrip(_ format: ArchiveFormat) throws -> String {
+        let tree = a.appendingPathComponent("Tree", isDirectory: true)
+        try makeTree(tree)
+        let expected = try snapshot(tree)
+        var job = archiveJob(.compress, [tree], format: format)
+        job.isProtected = true
+        let made = try ArchiveEngine(job: job, password: "s3cret ü").run()
+        try expect(made.failedCount == 0, "compress failed: \(made.items.map { $0.note ?? "" })")
+        let archive = a.appendingPathComponent("Tree.\(format.fileExtension)")
+        try expect(ArchiveInspector.needsPassword(archive), "not detected as protected")
+        if format == .sevenZip { try expect(SevenZipInfo.hasEncryptedHeader(archive), "names not encrypted") }
+        try fm.removeItem(at: tree)
+
+        let missing = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
+        try expect(missing.items.first?.note == ArchiveError.passwordRequired.errorDescription, "no password: \(missing.items.first?.note ?? "")")
+        var wrongJob = archiveJob(.extract, [archive])
+        wrongJob.isProtected = true
+        let wrong = try ArchiveEngine(job: wrongJob, password: "nope").run()
+        try expect(wrong.failedCount == 1 && !fm.fileExists(atPath: tree.path), "wrong password accepted")
+        var rightJob = archiveJob(.extract, [archive])
+        rightJob.isProtected = true
+        let right = try ArchiveEngine(job: rightJob, password: "s3cret ü").run()
+        try expect(right.failedCount == 0, "extract failed: \(right.items.map { $0.note ?? "" })")
+        try expect(try snapshot(tree) == expected, "contents differ")
+        let resumed = try ArchiveEngine(job: rightJob).run()
+        try expect(resumed.items.first?.note == ArchiveError.passwordNotKept.errorDescription, "resume without password")
+        return "\(expected.count) entries identical; missing and wrong passwords refused"
+    }
+
+    /// RAR fixtures are copied into Documents/rar-fixtures before the self-test
+    /// (they can't be created here: RAR is extract-only).
+    private static func rarFixture(_ name: String) throws -> URL {
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let fixtures = docs.appendingPathComponent("rar-fixtures", isDirectory: true)
+        guard fm.fileExists(atPath: fixtures.appendingPathComponent(name).path) else {
+            throw Failure(description: "fixture \(name) missing from Documents/rar-fixtures")
+        }
+        let base = (name as NSString).deletingPathExtension.replacingOccurrences(of: #"\.part\d+$"#, with: "", options: .regularExpression)
+        for file in try fm.contentsOfDirectory(atPath: fixtures.path) where file.hasPrefix(base) {
+            try fm.copyItem(at: fixtures.appendingPathComponent(file), to: a.appendingPathComponent(file))
+        }
+        return a.appendingPathComponent(name)
+    }
+
+    private static func rar(_ name: String, password: String? = nil, check: (URL) throws -> String) throws -> String {
+        let archive = try rarFixture(name)
+        var job = archiveJob(.extract, [archive])
+        job.isProtected = password != nil
+        let result = try ArchiveEngine(job: job, password: password).run()
+        try expect(result.failedCount == 0, "failed: \(result.items.map { $0.note ?? "" })")
+        // Paths in `check` are relative to the test folder (several items land
+        // in a folder named after the archive; one item lands as itself).
+        return try check(a)
+    }
+
+    private static func rarPassword() throws -> String {
+        let archive = try rarFixture("encrypted.rar")
+        try expect(ArchiveInspector.needsPassword(archive), "not detected as protected")
+        let missing = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
+        try expect(missing.items.first?.note == ArchiveError.passwordRequired.errorDescription, "no password: \(missing.items.first?.note ?? "")")
+        var job = archiveJob(.extract, [archive])
+        job.isProtected = true
+        let wrong = try ArchiveEngine(job: job, password: "wrong").run()
+        try expect(wrong.items.first?.note == ArchiveError.wrongPassword.errorDescription, "wrong: \(wrong.items.first?.note ?? "")")
+        let right = try ArchiveEngine(job: job, password: "password").run()
+        try expect(right.failedCount == 0, "right failed: \(right.items.map { $0.note ?? "" })")
+        try expect(fm.fileExists(atPath: a.appendingPathComponent("encrypted/README.md").path), "README missing")
+        try expect(fm.fileExists(atPath: a.appendingPathComponent("encrypted/LICENSE.txt").path), "LICENSE missing")
+        return "missing and wrong refused, right extracted"
+    }
+
+    private static func rarFails(_ name: String, expecting error: ArchiveError) throws -> String {
+        let archive = try rarFixture(name)
+        let result = try ArchiveEngine(job: archiveJob(.extract, [archive])).run()
+        try expect(result.items.first?.note == error.errorDescription, "got: \(result.items.first?.note ?? "")")
+        let left = try fm.contentsOfDirectory(atPath: a.path).filter { !$0.hasSuffix(".rar") }
+        try expect(left.isEmpty, "output left behind: \(left)")
+        return error.errorDescription ?? ""
     }
 
     private static func verifiedCopy() throws -> String {

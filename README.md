@@ -6,7 +6,7 @@ BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.6)
+## Features (v0.7)
 
 - Add any number of folders as locations (security-scoped bookmarks)
 - Folder rows show how many items each folder contains
@@ -17,7 +17,8 @@ access to it until you remove it.
 - iCloud aware: see what isn't downloaded, download on tap, remove downloads
 - Quick Look previews for documents, swiping between files
 - Rename, duplicate, new folder, move, copy, share and delete, with multi-select
-- Compress to ZIP or 7z, and uncompress ZIP and 7z archives (tap one to extract it)
+- Compress to ZIP or 7z, with or without a password (AES-256); uncompress ZIP, 7z and RAR
+  (including password-protected and multi-part RAR). Tap an archive to extract it
 - Get Info with folder sizes and an on-demand SHA-256 checksum
 - Its own folder that also appears in the Files app under On My iPhone
 - On My iPhone works like in Files: device storage with every app folder merged in. iOS only
@@ -59,9 +60,13 @@ itself; several go into a folder named after the archive. Archives use the same
 queue as copies, so they show progress in the Dynamic Island and keep running in
 the background.
 
-Not supported: creating RAR archives (the RAR format's licence only permits
-extracting), password-protected archives, and empty folders inside 7z archives
-(PLzmaSDK stores files only).
+Passwords use AES-256. 7z with a password also encrypts the file names; ZIP
+keeps names visible (as every ZIP tool does). Passwords are never saved, so an
+interrupted password job has to be started again.
+
+RAR archives can be extracted (including passwords, encrypted names and
+multi-part `.part1.rar` sets) but not created: the RAR format's licence only
+permits extracting.
 
 ### Recently Deleted
 
@@ -101,8 +106,18 @@ open BetterFiles.xcodeproj
 ## Acknowledgements
 
 - [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) (MIT) for ZIP
+- [ZipArchive / SSZipArchive](https://github.com/ZipArchive/ZipArchive) (MIT) for password-protected ZIP
 - [PLzmaSDK](https://github.com/OlehKulykov/PLzmaSDK) (MIT), based on Igor Pavlov's public-domain
-  [LZMA SDK](https://www.7-zip.org/sdk.html), for 7z
+  [LZMA SDK](https://www.7-zip.org/sdk.html), for 7z. Vendored in `Packages/PLzmaSDK` with a small
+  patch so folders are stored (see `PATCHES.md` there)
+- UnRAR by Alexander Roshal for RAR extraction, vendored in `Packages/CUnrar` (build setup from
+  [Unrar.swift](https://github.com/mtgto/Unrar.swift), MIT). UnRAR licence: "UnRAR source code may
+  be used in any software to handle RAR archives without limitations free of charge, but cannot be
+  used to develop RAR (WinRAR) compatible archiver and to re-create RAR compression algorithm, which
+  is proprietary. Distribution of modified UnRAR source code in separate form or as a part of other
+  software is permitted, provided that full text of this paragraph, starting from "UnRAR source
+  code" words, is included in license, or in documentation if license is not available, and in
+  source code comments of resulting package." Full text: `Packages/CUnrar/Sources/CUnrar/license.txt`
 
 ## License
 

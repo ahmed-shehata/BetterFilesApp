@@ -24,6 +24,8 @@ final class TransferCenter {
     private(set) var revision = 0
 
     private var queue: [TransferJob] = []
+    /// Archive passwords by job, kept in memory only.
+    private var passwords: [UUID: String] = [:]
     private var work: Task<TransferJob?, Never>?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// iOS 26+ continued-processing task (system Live Activity). Stored untyped
@@ -46,18 +48,26 @@ final class TransferCenter {
         pump()
     }
 
-    func compress(_ sources: [URL], format: ArchiveFormat, in folder: URL, root: URL) {
+    func compress(_ sources: [URL], format: ArchiveFormat, in folder: URL, root: URL, password: String? = nil) {
         var job = TransferJob(operation: .compress, sources: sources.map(\.path), destinationFolder: folder.path,
                               sourceRoot: root.path, destinationRoot: root.path)
         job.format = format.rawValue
-        queue.append(job)
-        pump()
+        enqueue(job, password: password)
     }
 
-    func uncompress(_ archive: URL, root: URL) {
+    func uncompress(_ archive: URL, root: URL, password: String? = nil) {
         let job = TransferJob(operation: .extract, sources: [archive.path],
                               destinationFolder: archive.deletingLastPathComponent().path,
                               sourceRoot: root.path, destinationRoot: root.path)
+        enqueue(job, password: password)
+    }
+
+    private func enqueue(_ job: TransferJob, password: String?) {
+        var job = job
+        if let password, !password.isEmpty {
+            job.isProtected = true
+            passwords[job.id] = password
+        }
         queue.append(job)
         pump()
     }
@@ -70,6 +80,7 @@ final class TransferCenter {
 
     func discard(_ job: TransferJob) {
         interrupted.removeAll { $0.id == job.id }
+        passwords[job.id] = nil
         TransferStore.discard(job)
     }
 
@@ -87,13 +98,14 @@ final class TransferCenter {
         active = Active(job: job, progress: TransferEngine.Progress())
         lastFinished = nil
         beginBackgroundExecution(for: job)
+        let password = passwords[job.id]
 
         let task = Task.detached(priority: .userInitiated) { [weak self] () -> TransferJob? in
             let report: (TransferEngine.Progress) -> Void = { progress in
                 Task { @MainActor [weak self] in self?.update(progress) }
             }
             let runner: JobRunner = job.operation.isArchive
-                ? ArchiveEngine(job: job, onProgress: report)
+                ? ArchiveEngine(job: job, password: password, onProgress: report)
                 : TransferEngine(job: job, onProgress: report)
             do {
                 return try await withTaskCancellationHandler {
@@ -123,6 +135,7 @@ final class TransferCenter {
     }
 
     private func finish(job: TransferJob, result: TransferJob?) {
+        if result != nil { passwords[job.id] = nil }
         if let result {
             lastFinished = result
             if result.failedCount == 0 {

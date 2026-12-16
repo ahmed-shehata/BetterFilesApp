@@ -1,12 +1,12 @@
 {
-  "originHash" : "cb212f89077c3e0712b6ef999f9a5086412ffcd9226e184d42ddc60327fd8562",
   "pins" : [
     {
-      "identity" : "plzmasdk",
+      "identity" : "ziparchive",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/OlehKulykov/PLzmaSDK",
+      "location" : "https://github.com/ZipArchive/ZipArchive",
       "state" : {
-        "revision" : "4dbac7ac03ffd7f69ea5b03ec149683a351c37a9"
+        "revision" : "825ff12a74a94c54e737e279604c27e6740e8a2c",
+        "version" : "2.4.2"
       }
     },
     {
@@ -19,5 +19,5 @@
       }
     }
   ],
-  "version" : 3
+  "version" : 2
 }

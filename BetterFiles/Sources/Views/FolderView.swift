@@ -1,6 +1,15 @@
 import QuickLook
 import SwiftUI
 
+/// A compress waiting for the user to set a password.
+struct PendingCompress: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+    let folder: URL
+    let format: ArchiveFormat
+    let done: () -> Void
+}
+
 /// A move or copy waiting for the user to pick a destination.
 struct PendingTransfer: Identifiable {
     let id = UUID()
@@ -39,6 +48,10 @@ struct FolderView: View {
     @State private var deleteTargets: [URL]?
     @State private var errorMessage: String?
     @State private var renamingAppFolder: Location?
+    @State private var pendingCompress: PendingCompress?
+    @State private var pendingExtract: URL?
+    @State private var passwordText = ""
+    @State private var passwordRepeat = ""
 
     init(route: FolderRoute, appFolders: [LocationStore.AppFolder] = [], onAddAppFolders: (() -> Void)? = nil) {
         self.route = route
@@ -115,6 +128,41 @@ struct FolderView: View {
                 }
             } message: {
                 Text("Only changes how this app's folder is shown here.")
+            }
+            .alert("Set a Password", isPresented: isPresented($pendingCompress)) {
+                SecureField("Password", text: $passwordText)
+                SecureField("Repeat Password", text: $passwordRepeat)
+                Button("Cancel", role: .cancel) {}
+                Button("Compress") {
+                    guard let pending = pendingCompress else { return }
+                    if passwordText.isEmpty {
+                        errorMessage = "Enter a password to protect the archive."
+                    } else if passwordText != passwordRepeat {
+                        errorMessage = "The passwords don't match, so nothing was compressed."
+                    } else {
+                        transfers.compress(pending.urls, format: pending.format, in: pending.folder,
+                                           root: route.root, password: passwordText)
+                        pending.done()
+                    }
+                    passwordText = ""
+                    passwordRepeat = ""
+                }
+            } message: {
+                Text(pendingCompress?.format == .sevenZip
+                     ? "Contents and file names are encrypted with AES-256. A forgotten password can't be recovered."
+                     : "Contents are encrypted with AES-256; file names stay visible. A forgotten password can't be recovered.")
+            }
+            .alert("Password Needed", isPresented: isPresented($pendingExtract)) {
+                SecureField("Password", text: $passwordText)
+                Button("Cancel", role: .cancel) { passwordText = "" }
+                Button("Uncompress") {
+                    if let url = pendingExtract {
+                        transfers.uncompress(url, root: route.root, password: passwordText)
+                    }
+                    passwordText = ""
+                }
+            } message: {
+                Text("“\(pendingExtract?.lastPathComponent ?? "")” is password-protected.")
             }
             .alert("New Folder", isPresented: $showNewFolder) {
                 TextField("Name", text: $newFolderName)
@@ -301,7 +349,7 @@ struct FolderView: View {
         Button("Copy To…", systemImage: "doc.on.doc") { pendingTransfer = PendingTransfer(urls: [item.url], isMove: false) }
         compressMenu([item.url], in: item.url.deletingLastPathComponent())
         if !item.isDirectory, ArchiveFormat(url: item.url) != nil {
-            Button("Uncompress", systemImage: "arrow.up.bin") { transfers.uncompress(item.url, root: route.root) }
+            Button("Uncompress", systemImage: "arrow.up.bin") { requestUncompress(item.url) }
         }
         if item.isAvailableLocally {
             ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
@@ -322,14 +370,36 @@ struct FolderView: View {
     /// "Compress" with a choice of format. The archive goes into `folder`.
     private func compressMenu(_ urls: [URL], in folder: URL, then done: @escaping () -> Void = {}) -> some View {
         Menu {
-            ForEach(ArchiveFormat.allCases) { format in
+            ForEach(ArchiveFormat.creatable) { format in
                 Button(format.title) {
                     transfers.compress(urls, format: format, in: folder, root: route.root)
                     done()
                 }
             }
+            Divider()
+            ForEach(ArchiveFormat.creatable) { format in
+                Button("\(format.title) with Password…", systemImage: "lock") {
+                    passwordText = ""
+                    passwordRepeat = ""
+                    pendingCompress = PendingCompress(urls: urls, folder: folder, format: format, done: done)
+                }
+            }
         } label: {
             Label("Compress", systemImage: "archivebox")
+        }
+    }
+
+    /// Asks for a password first if the archive needs one.
+    private func requestUncompress(_ url: URL) {
+        let root = route.root
+        Task {
+            let needsPassword = await Task.detached { ArchiveInspector.needsPassword(url) }.value
+            if needsPassword {
+                passwordText = ""
+                pendingExtract = url
+            } else {
+                transfers.uncompress(url, root: root)
+            }
         }
     }
 
@@ -401,7 +471,7 @@ struct FolderView: View {
     private func open(_ item: FileItem) {
         if !item.isDirectory, ArchiveFormat(url: item.url) != nil {
             // Like Files: tapping an archive extracts it next to itself.
-            transfers.uncompress(item.url, root: route.root)
+            requestUncompress(item.url)
         } else if item.isMedia {
             // Every photo and video in this folder (or search), in on-screen order.
             gallery = GalleryLaunch(items: visibleItems.filter(\.isMedia), start: item.url)

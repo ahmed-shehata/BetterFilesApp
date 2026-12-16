@@ -13,10 +13,12 @@
 		0BE0692B633B6FA2B30DFFF6 /* PLzmaSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 6D4AA01958CBB7B7B0A8ACA9 /* PLzmaSDK */; };
 		0CE0E2838CF462D8F1845AD1 /* ArchiveEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A81F8F7D3A54C79F229F03B /* ArchiveEngine.swift */; };
 		1739DCAC118C4F0F5D43B7C9 /* OnMyIPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5FCCD746DBF6135ABE21997 /* OnMyIPhoneView.swift */; };
+		24C026F27817B957043E20EC /* CUnrar in Frameworks */ = {isa = PBXBuildFile; productRef = 3DE4645994AC33A95222AA95 /* CUnrar */; };
 		2508DF62321F70C685A6DEFC /* TransferCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05AA27D4C5AFD35DF2D51840 /* TransferCenter.swift */; };
 		2B1679B3F7FEF54A34AE6970 /* BrowserSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */; };
 		2DEDE25AA7BB3AE8CA202182 /* FileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D91A33101851D06D70244C7 /* FileService.swift */; };
 		402B5E266CCBA8883431FA00 /* TransferEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB98741AFED7B716B2BF544 /* TransferEngine.swift */; };
+		4C19F3483AA827C95F4FB39F /* ZipArchive in Frameworks */ = {isa = PBXBuildFile; productRef = EF986528DA3BAC957184F4FE /* ZipArchive */; };
 		53D833BF6C6A84A6846BE892 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A771747502021EBDC11D5047 /* Assets.xcassets */; };
 		5E014D44E0C4489E87F655D2 /* RecentlyDeletedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B93C7F76C23ED9FA928E396E /* RecentlyDeletedView.swift */; };
 		61C08130C9736AB21FFB4BF0 /* FileHasher.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECB1153C518B5C10781E9E7E /* FileHasher.swift */; };
@@ -42,11 +44,13 @@
 		2EB90FD708839D4CF43D9AEF /* Thumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnails.swift; sourceTree = "<group>"; };
 		347C913AE9B8BCE014E74C90 /* DestinationPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPicker.swift; sourceTree = "<group>"; };
 		42FBCE2C6FB9E99CC990B4D2 /* InfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InfoView.swift; sourceTree = "<group>"; };
+		4654A880246300A189DFD6E0 /* PLzmaSDK */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PLzmaSDK; path = Packages/PLzmaSDK; sourceTree = SOURCE_ROOT; };
 		502EBAA2B781B3BF62A8D2CF /* ContinuedTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinuedTransfer.swift; sourceTree = "<group>"; };
 		513D026497B5FCE7FD5C2C7D /* MediaGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaGalleryView.swift; sourceTree = "<group>"; };
 		5A81F8F7D3A54C79F229F03B /* ArchiveEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveEngine.swift; sourceTree = "<group>"; };
 		5D65FC52483373D4A2769EF8 /* TransferViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferViews.swift; sourceTree = "<group>"; };
 		67D92418C09430551F658B5E /* FileItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileItem.swift; sourceTree = "<group>"; };
+		700AC5DCFD2D1379F9520FB4 /* CUnrar */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CUnrar; path = Packages/CUnrar; sourceTree = SOURCE_ROOT; };
 		77A1BF139A32D6C92DD84C87 /* BetterFiles.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BetterFiles.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8B57121DC2912AD4822EC16E /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		92731DD78691A4E0E35EBE3F /* ItemViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemViews.swift; sourceTree = "<group>"; };
@@ -72,6 +76,8 @@
 			files = (
 				C97AA336B9D24F5A171B23A7 /* ZIPFoundation in Frameworks */,
 				0BE0692B633B6FA2B30DFFF6 /* PLzmaSDK in Frameworks */,
+				24C026F27817B957043E20EC /* CUnrar in Frameworks */,
+				4C19F3483AA827C95F4FB39F /* ZipArchive in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -110,6 +116,15 @@
 			path = Services;
 			sourceTree = "<group>";
 		};
+		6C863B807D4738C1F64C38FD /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				700AC5DCFD2D1379F9520FB4 /* CUnrar */,
+				4654A880246300A189DFD6E0 /* PLzmaSDK */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
 		760DF8203783AD414A8A585C /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -143,6 +158,7 @@
 			children = (
 				77CCFB6EA2909167073D6F84 /* BetterFiles */,
 				B6AD4A66B9745ECB12F8C98E /* Config */,
+				6C863B807D4738C1F64C38FD /* Packages */,
 				760DF8203783AD414A8A585C /* Products */,
 			);
 			sourceTree = "<group>";
@@ -210,6 +226,8 @@
 			packageProductDependencies = (
 				0E895B31444D9204E5E59236 /* ZIPFoundation */,
 				6D4AA01958CBB7B7B0A8ACA9 /* PLzmaSDK */,
+				3DE4645994AC33A95222AA95 /* CUnrar */,
+				EF986528DA3BAC957184F4FE /* ZipArchive */,
 			);
 			productName = BetterFiles;
 			productReference = 77A1BF139A32D6C92DD84C87 /* BetterFiles.app */;
@@ -240,8 +258,10 @@
 			mainGroup = 93607440C7179FCD021478F7;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				AB1479A309204EC1CCE6AF20 /* XCRemoteSwiftPackageReference "PLzmaSDK" */,
 				A5F738B924059DDE841EF134 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
+				4C99AA3F48E5FE9597EBE737 /* XCRemoteSwiftPackageReference "ZipArchive" */,
+				5BCC2A6FB74A6C1F7A4B3A52 /* XCLocalSwiftPackageReference "Packages/CUnrar" */,
+				EF1ACFA63B1CF502633F56ED /* XCLocalSwiftPackageReference "Packages/PLzmaSDK" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 760DF8203783AD414A8A585C /* Products */;
@@ -366,7 +386,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -451,7 +471,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -486,21 +506,32 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		5BCC2A6FB74A6C1F7A4B3A52 /* XCLocalSwiftPackageReference "Packages/CUnrar" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/CUnrar;
+		};
+		EF1ACFA63B1CF502633F56ED /* XCLocalSwiftPackageReference "Packages/PLzmaSDK" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/PLzmaSDK;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
+		4C99AA3F48E5FE9597EBE737 /* XCRemoteSwiftPackageReference "ZipArchive" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ZipArchive/ZipArchive";
+			requirement = {
+				kind = exactVersion;
+				version = 2.4.2;
+			};
+		};
 		A5F738B924059DDE841EF134 /* XCRemoteSwiftPackageReference "ZIPFoundation" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/weichsel/ZIPFoundation";
 			requirement = {
 				kind = exactVersion;
 				version = 0.9.21;
-			};
-		};
-		AB1479A309204EC1CCE6AF20 /* XCRemoteSwiftPackageReference "PLzmaSDK" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/OlehKulykov/PLzmaSDK";
-			requirement = {
-				kind = revision;
-				revision = 4dbac7ac03ffd7f69ea5b03ec149683a351c37a9;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -511,10 +542,18 @@
 			package = A5F738B924059DDE841EF134 /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
 			productName = ZIPFoundation;
 		};
+		3DE4645994AC33A95222AA95 /* CUnrar */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CUnrar;
+		};
 		6D4AA01958CBB7B7B0A8ACA9 /* PLzmaSDK */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = AB1479A309204EC1CCE6AF20 /* XCRemoteSwiftPackageReference "PLzmaSDK" */;
 			productName = PLzmaSDK;
+		};
+		EF986528DA3BAC957184F4FE /* ZipArchive */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4C99AA3F48E5FE9597EBE737 /* XCRemoteSwiftPackageReference "ZipArchive" */;
+			productName = ZipArchive;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

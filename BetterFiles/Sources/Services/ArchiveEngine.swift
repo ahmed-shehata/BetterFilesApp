@@ -1,20 +1,33 @@
+import CUnrar
 import Foundation
 import PLzmaSDK
 import ZIPFoundation
+import ZipArchive
 
-/// Archive formats BetterFiles can create and open.
+/// Archive formats BetterFiles can open. ZIP and 7z can also be created; RAR
+/// can only be extracted (the RAR format's licence forbids creating it).
 enum ArchiveFormat: String, Codable, CaseIterable, Identifiable {
     case zip
     case sevenZip = "7z"
+    case rar
+
+    static let creatable: [ArchiveFormat] = [.zip, .sevenZip]
 
     var id: String { rawValue }
     var fileExtension: String { rawValue }
-    var title: String { self == .zip ? "ZIP" : "7z" }
+    var title: String {
+        switch self {
+        case .zip: "ZIP"
+        case .sevenZip: "7z"
+        case .rar: "RAR"
+        }
+    }
 
     init?(url: URL) {
         switch url.pathExtension.lowercased() {
         case "zip": self = .zip
         case "7z": self = .sevenZip
+        case "rar": self = .rar
         default: return nil
         }
     }
@@ -24,9 +37,15 @@ enum ArchiveError: LocalizedError {
     case nothingToCompress
     case testFailed
     case unsafePath(String)
-    case encrypted
     case unreadable
     case damaged
+    case passwordRequired
+    case wrongPassword
+    case passwordNotKept
+    case cannotCreate
+    case notFirstVolume
+    case missingVolume
+    case dictionaryTooLarge
 
     var errorDescription: String? {
         switch self {
@@ -34,9 +53,15 @@ enum ArchiveError: LocalizedError {
         case .testFailed: "The new archive didn't read back correctly, so it was discarded."
         case .unsafePath(let path):
             "The archive contains an item (\((path as NSString).lastPathComponent)) that would be written outside its folder, so nothing was extracted."
-        case .encrypted: "Password-protected archives aren't supported yet."
         case .unreadable: "The archive is damaged or not a supported format."
         case .damaged: "The archive is damaged (its checksums don't match), so nothing was extracted."
+        case .passwordRequired: "This archive needs a password."
+        case .wrongPassword: "Wrong password (or the archive is damaged), so nothing was extracted."
+        case .passwordNotKept: "Passwords aren't saved, so this can't resume. Start it again."
+        case .cannotCreate: "RAR archives can only be extracted, not created."
+        case .notFirstVolume: "This is one part of a multi-part archive. Open the first part instead (.part1.rar)."
+        case .missingVolume: "A part of this multi-part archive is missing. Put all parts in the same folder."
+        case .dictionaryTooLarge: "This archive needs more memory to extract than an iPhone allows."
         }
     }
 }
@@ -73,8 +98,12 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
     private var aborted = false
     private var cancelHandlers: [() -> Void] = []
 
-    init(job: TransferJob, onProgress: @escaping (TransferEngine.Progress) -> Void = { _ in }) {
+    /// Held in memory only; never written to the journal.
+    private let password: String?
+
+    init(job: TransferJob, password: String? = nil, onProgress: @escaping (TransferEngine.Progress) -> Void = { _ in }) {
         self.job = job
+        self.password = password?.isEmpty == true ? nil : password
         self.onProgress = onProgress
     }
 
@@ -89,6 +118,7 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
         job.items = []
         do {
             try fm.createDirectory(at: workFolder, withIntermediateDirectories: true)
+            if job.isProtected == true, password == nil { throw ArchiveError.passwordNotKept }
             switch job.operation {
             case .compress: try compress()
             case .extract: try extract()
@@ -181,29 +211,40 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
         let temp = workFolder.appendingPathComponent(archiveName)
 
         // Half the bar for writing, half for reading everything back.
-        switch format {
-        case .zip: try writeZip(entries, to: temp)
-        case .sevenZip: try write7z(entries, to: temp)
+        switch (format, password) {
+        case (.zip, nil): try writeZip(entries, to: temp)
+        case (.zip, let password?): try writeEncryptedZip(entries, to: temp, password: password)
+        case (.sevenZip, _): try write7z(entries, to: temp)
+        case (.rar, _): throw ArchiveError.cannotCreate
         }
         progress.verb = "Testing"
         progress.current = archiveName
         progress.filesDone = files.count
         report(force: true)
-        switch format {
-        case .zip: try testZip(temp)
-        case .sevenZip: try test7z(temp)
+        switch (format, password) {
+        case (.zip, nil): try testZip(temp)
+        case (.zip, let password?):
+            // Extracting it is the test: every entry is decrypted and its CRC checked.
+            let check = workFolder.appendingPathComponent("Check", isDirectory: true)
+            try fm.createDirectory(at: check, withIntermediateDirectories: true)
+            try unzipEncrypted(temp, to: check, password: password, start: 0.5, share: 0.5)
+            try? fm.removeItem(at: check)
+        case (.sevenZip, _): try test7z(temp)
+        case (.rar, _): throw ArchiveError.cannotCreate
         }
 
         let final = FileService.uniqueURL(for: archiveName, in: folder, isDirectory: false)
         try FileService.coordinateWrite(at: final, options: .forReplacing) { target in
             try fm.moveItem(at: temp, to: target)
+            // PLzmaSDK leaves the archive's own date at 1970.
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
         }
         let size = (try? final.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         let digest = try? FileHasher.sha256(of: final)
         let fileWord = files.count == 1 ? "1 file" : "\(files.count) files"
         job.items.append(TransferItem(kind: .file, source: sources[0].path, destination: final.path, size: size,
                                       state: .done, sha256: digest?.hash,
-                                      note: "\(format.title) archive of \(fileWord), every file read back and checked"))
+                                      note: "\(format.title) archive of \(fileWord)\(password == nil ? "" : ", AES-256 encrypted"), every file read back and checked"))
         progress.bytesDone = progress.bytesTotal
         progress.current = ""
         report(force: true)
@@ -340,11 +381,18 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
         let encoder = try Encoder(stream: try OutStream(path: try Path(url.path)), fileType: .sevenZ,
                                   method: .LZMA2, delegate: delegate)
         try encoder.setShouldStoreModificationTime(true)
+        if let password {
+            // AES-256 for the contents and the file list.
+            try encoder.setPassword(password)
+            try encoder.setShouldEncryptContent(true)
+            try encoder.setShouldEncryptHeader(true)
+        }
+        let paths = entries.map(\.path)
         for entry in entries {
             // Files are added one by one so BetterFiles' own files stay out.
-            // PLzmaSDK stores files only, so folders come with their files and
-            // empty folders aren't kept in 7z archives.
-            if entry.isDirectory { continue }
+            // Folders with files come along with them; empty folders are added
+            // directly (the vendored PLzmaSDK is patched to store folders).
+            if entry.isDirectory, paths.contains(where: { $0.hasPrefix(entry.path + "/") }) { continue }
             try encoder.add(path: try Path(entry.url.path), mode: .default, archivePath: try Path(entry.path))
         }
         let ok = try cancellable({ try? encoder.abort() }) {
@@ -358,6 +406,7 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
     private func test7z(_ url: URL) throws {
         let delegate = SevenZipProgress { [self] _, fraction in setFraction(fraction, start: 0.5, share: 0.5) }
         let decoder = try Decoder(stream: try InStream(path: try Path(url.path)), fileType: .sevenZ, delegate: delegate)
+        if let password { try decoder.setPassword(password) }
         let ok = try cancellable({ try? decoder.abort() }) {
             guard try decoder.open() else { throw ArchiveError.testFailed }
             return try decoder.test()
@@ -386,8 +435,15 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
         NSFileCoordinator().coordinate(readingItemAt: archive, options: [], error: &coordinationError) { readURL in
             do {
                 switch format {
-                case .zip: try extractZip(readURL, to: output)
+                case .zip:
+                    if SSZipArchive.isFilePasswordProtected(atPath: readURL.path) {
+                        guard let password else { throw ArchiveError.passwordRequired }
+                        try unzipEncrypted(readURL, to: output, password: password, start: 0, share: 1)
+                    } else {
+                        try extractZip(readURL, to: output)
+                    }
                 case .sevenZip: try extract7z(readURL, to: output)
+                case .rar: try extractRar(readURL, to: output)
                 }
             } catch let error as ArchiveError {
                 extractError = error
@@ -453,24 +509,149 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
             if !path.isEmpty { progress.current = (path as NSString).lastPathComponent }
             setFraction(fraction, start: 0, share: 1)
         }
+        if password == nil, SevenZipInfo.hasEncryptedHeader(archive) { throw ArchiveError.passwordRequired }
         let decoder = try Decoder(stream: try InStream(path: try Path(archive.path)), fileType: .sevenZ, delegate: delegate)
+        if let password { try decoder.setPassword(password) }
         let ok = try cancellable({ try? decoder.abort() }) { () throws -> Bool in
-            guard try decoder.open() else { throw ArchiveError.unreadable }
+            let opened: Bool
+            do { opened = try decoder.open() } catch { opened = false }
+            guard opened else { throw password == nil ? ArchiveError.unreadable : ArchiveError.wrongPassword }
             // Refuse anything that could escape the output folder.
             let items = try decoder.items()
             for index in 0..<items.count {
                 let item = try items.item(at: index)
-                if item.encrypted { throw ArchiveError.encrypted }
+                if item.encrypted, password == nil { throw ArchiveError.passwordRequired }
                 let path = try item.path().description
-                let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
-                if path.hasPrefix("/") || path.hasPrefix("\\") || parts.contains("..") {
-                    throw ArchiveError.unsafePath(path)
-                }
+                if ArchivePaths.isUnsafe(path) { throw ArchiveError.unsafePath(path) }
             }
-            return try decoder.extract(to: try Path(output.path))
+            do {
+                return try decoder.extract(to: try Path(output.path))
+            } catch {
+                if password != nil, !isCancelled { throw ArchiveError.wrongPassword }
+                throw error
+            }
         }
         try checkCancelled()
-        guard ok else { throw ArchiveError.unreadable }
+        guard ok else { throw password == nil ? ArchiveError.damaged : ArchiveError.wrongPassword }
+    }
+
+    // MARK: - Password-protected ZIP (AES-256, via SSZipArchive)
+
+    private func writeEncryptedZip(_ entries: [Entry], to url: URL, password: String) throws {
+        let zip = SSZipArchive(path: url.path)
+        guard zip.open() else { throw CocoaError(.fileWriteUnknown) }
+        let total = Double(max(progress.bytesTotal, 1))
+        var written: Int64 = 0
+        for entry in entries {
+            try checkCancelled()
+            if entry.isDirectory {
+                // Folder entries hold no data, so they aren't encrypted (as other tools do).
+                guard zip.writeFolder(atPath: entry.url.path, withFolderName: entry.path, withPassword: nil) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                continue
+            }
+            progress.current = (entry.path as NSString).lastPathComponent
+            report(force: true)
+            guard zip.writeFile(atPath: entry.url.path, withFileName: entry.path, compressionLevel: -1,
+                                password: password, aes: true) else {
+                throw CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: entry.url.path])
+            }
+            written += entry.size
+            progress.filesDone += 1
+            setFraction(Double(written) / total, start: 0, share: 0.5)
+        }
+        guard zip.close() else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// Extracts a password-protected ZIP. Every entry's CRC is checked and
+    /// paths are kept inside `output`.
+    private func unzipEncrypted(_ archive: URL, to output: URL, password: String, start: Double, share: Double) throws {
+        guard SSZipArchive.isPasswordValidForArchive(atPath: archive.path, password: password, error: nil) else {
+            throw ArchiveError.wrongPassword
+        }
+        let delegate = ZipProgress(
+            shouldContinue: { [self] in !isCancelled },
+            progress: { [self] loaded, total in setFraction(Double(loaded) / Double(max(total, 1)), start: start, share: share) }
+        )
+        var error: NSError?
+        let ok = SSZipArchive.unzipFile(atPath: archive.path, toDestination: output.path, preserveAttributes: true,
+                                        overwrite: false, password: password, error: &error, delegate: delegate)
+        try checkCancelled()
+        guard ok else { throw ArchiveError.damaged }
+    }
+
+    // MARK: - RAR (extract only, via UnRAR)
+
+    private func extractRar(_ archive: URL, to output: URL) throws {
+        try downloadOtherParts(of: archive)
+
+        // List first: refuse unsafe paths and learn the size for progress.
+        let listing = RarListing()
+        var headersEncrypted: Int32 = 0
+        let listed = withOptionalCString(password) { password in
+            bf_rar_list(archive.path, password, &headersEncrypted, { context, entry in
+                guard let context, let entry else { return 1 }
+                let listing = Unmanaged<RarListing>.fromOpaque(context).takeUnretainedValue()
+                listing.add(name: String(cString: entry.pointee.name), size: entry.pointee.size,
+                            encrypted: entry.pointee.is_encrypted != 0)
+                return 0
+            }, Unmanaged.passUnretained(listing).toOpaque())
+        }
+        try throwRarError(listed, anyEncrypted: listing.anyEncrypted || headersEncrypted != 0)
+        if let unsafe = listing.names.first(where: ArchivePaths.isUnsafe) { throw ArchiveError.unsafePath(unsafe) }
+        if listing.anyEncrypted, password == nil { throw ArchiveError.passwordRequired }
+
+        let total = Double(max(listing.totalSize, 1))
+        let tracker = RarProgress { [self] bytes in
+            setFraction(Double(bytes) / total, start: 0, share: 1)
+            return isCancelled
+        }
+        let extracted = try cancellable({ tracker.cancel() }) {
+            withOptionalCString(password) { password in
+                bf_rar_extract(archive.path, output.path, password, { context, bytes in
+                    guard let context else { return 1 }
+                    return Unmanaged<RarProgress>.fromOpaque(context).takeUnretainedValue().add(bytes) ? 1 : 0
+                }, Unmanaged.passUnretained(tracker).toOpaque())
+            }
+        }
+        try throwRarError(extracted, anyEncrypted: listing.anyEncrypted || headersEncrypted != 0)
+    }
+
+    private func throwRarError(_ code: Int32, anyEncrypted: Bool) throws {
+        switch code {
+        case BF_RAR_OK: return
+        case BF_RAR_ABORTED: throw CancellationError()
+        case BF_RAR_MISSING_PASSWORD: throw password == nil ? ArchiveError.passwordRequired : ArchiveError.wrongPassword
+        case BF_RAR_BAD_PASSWORD: throw ArchiveError.wrongPassword
+        case BF_RAR_BAD_DATA: throw password != nil && anyEncrypted ? ArchiveError.wrongPassword : ArchiveError.damaged
+        case BF_RAR_BAD_ARCHIVE, BF_RAR_UNKNOWN_FORMAT, BF_RAR_EOPEN: throw ArchiveError.unreadable
+        case BF_RAR_ECREATE: throw CocoaError(.fileWriteUnknown)
+        case BF_RAR_LARGE_DICT: throw ArchiveError.dictionaryTooLarge
+        case BF_RAR_NOT_FIRST_VOLUME: throw ArchiveError.notFirstVolume
+        case BF_RAR_MISSING_VOLUME: throw ArchiveError.missingVolume
+        default: throw isCancelled ? CancellationError() : ArchiveError.damaged
+        }
+    }
+
+    /// Multi-part RARs ("name.part1.rar", "name.part2.rar"...): make sure every
+    /// part is on this device before UnRAR looks for it.
+    private func downloadOtherParts(of archive: URL) throws {
+        let name = archive.lastPathComponent
+        guard let range = name.range(of: #"\.part\d+\.rar$"#, options: [.regularExpression, .caseInsensitive]) else { return }
+        let stem = String(name[..<range.lowerBound])
+        let folder = archive.deletingLastPathComponent()
+        let siblings = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+        for sibling in siblings {
+            var candidate = sibling
+            if candidate.hasPrefix("."), candidate.hasSuffix(".icloud") {
+                candidate = String(candidate.dropFirst().dropLast(".icloud".count))
+            }
+            if candidate != name, candidate.hasPrefix(stem + "."),
+               candidate.range(of: #"\.part\d+\.rar$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                try downloaded(folder.appendingPathComponent(candidate))
+            }
+        }
     }
 
     private func countFiles(in folder: URL) -> Int {
@@ -489,4 +670,118 @@ private final class SevenZipProgress: EncoderDelegate, DecoderDelegate, @uncheck
     init(_ handler: @escaping (String, Double) -> Void) { self.handler = handler }
     func encoder(encoder: Encoder, path: String, progress: Double) { handler(path, progress) }
     func decoder(decoder: Decoder, path: String, progress: Double) { handler(path, progress) }
+}
+
+/// Path checks shared by the extractors.
+enum ArchivePaths {
+    /// True for paths that could land outside the extraction folder.
+    static func isUnsafe(_ path: String) -> Bool {
+        let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        return path.hasPrefix("/") || path.hasPrefix("\\") || parts.contains("..")
+    }
+}
+
+/// Looks at a 7z file's end header: an encrypted file list is stored as an
+/// encoded header whose coder is AES (06 F1 07 01).
+enum SevenZipInfo {
+    static func hasEncryptedHeader(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let start = try? handle.read(upToCount: 32), start.count == 32,
+              start.starts(with: [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) else { return false }
+        func uint64(_ offset: Int) -> UInt64 {
+            start.subdata(in: offset..<offset + 8).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }.littleEndian
+        }
+        let nextOffset = uint64(12), nextSize = uint64(20)
+        guard nextSize > 0, nextSize < 1 << 20, nextOffset < UInt64.max - 32 else { return false }
+        guard (try? handle.seek(toOffset: 32 + nextOffset)) != nil,
+              let header = try? handle.read(upToCount: Int(nextSize)), header.first == 0x17 else { return false }
+        let aes: [UInt8] = [0x06, 0xF1, 0x07, 0x01]
+        let bytes = [UInt8](header)
+        return bytes.count >= 4 && (0...(bytes.count - 4)).contains { Array(bytes[$0..<$0 + 4]) == aes }
+    }
+}
+
+/// Answers "does this archive need a password?" before extracting, so the
+/// app can ask first. Reads under file coordination (downloads iCloud files).
+enum ArchiveInspector {
+    static func needsPassword(_ url: URL) -> Bool {
+        guard let format = ArchiveFormat(url: url) else { return false }
+        var result = false
+        var error: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &error) { readURL in
+            switch format {
+            case .zip:
+                result = SSZipArchive.isFilePasswordProtected(atPath: readURL.path)
+            case .sevenZip:
+                if SevenZipInfo.hasEncryptedHeader(readURL) { result = true; return }
+                guard let stream = try? InStream(path: try Path(readURL.path)),
+                      let decoder = try? Decoder(stream: stream, fileType: .sevenZ),
+                      (try? decoder.open()) == true, let items = try? decoder.items() else { return }
+                result = (0..<items.count).contains { (try? items.item(at: $0))?.encrypted == true }
+            case .rar:
+                let listing = RarListing()
+                var headersEncrypted: Int32 = 0
+                let code = bf_rar_list(readURL.path, nil, &headersEncrypted, { context, entry in
+                    guard let context, let entry else { return 1 }
+                    Unmanaged<RarListing>.fromOpaque(context).takeUnretainedValue()
+                        .add(name: "", size: 0, encrypted: entry.pointee.is_encrypted != 0)
+                    return 0
+                }, Unmanaged.passUnretained(listing).toOpaque())
+                result = code == BF_RAR_MISSING_PASSWORD || headersEncrypted != 0 || listing.anyEncrypted
+            }
+        }
+        return result
+    }
+}
+
+private func withOptionalCString<T>(_ string: String?, _ body: (UnsafePointer<CChar>?) -> T) -> T {
+    guard let string else { return body(nil) }
+    return string.withCString { body($0) }
+}
+
+/// Collects a RAR listing from the C callback.
+private final class RarListing {
+    private(set) var names: [String] = []
+    private(set) var totalSize: Int64 = 0
+    private(set) var anyEncrypted = false
+    func add(name: String, size: Int64, encrypted: Bool) {
+        names.append(name)
+        totalSize += size
+        anyEncrypted = anyEncrypted || encrypted
+    }
+}
+
+/// Counts unpacked RAR bytes and carries cancellation into the C callback.
+private final class RarProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: Int64 = 0
+    private var cancelled = false
+    private let report: (Int64) -> Bool
+    init(_ report: @escaping (Int64) -> Bool) { self.report = report }
+    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    /// Returns true to abort.
+    func add(_ count: Int64) -> Bool {
+        lock.lock()
+        bytes += count
+        let total = bytes, stop = cancelled
+        lock.unlock()
+        return report(total) || stop
+    }
+}
+
+/// SSZipArchive delegate: progress and stopping between entries.
+private final class ZipProgress: NSObject, SSZipArchiveDelegate, @unchecked Sendable {
+    private let shouldContinue: () -> Bool
+    private let progress: (UInt64, UInt64) -> Void
+    init(shouldContinue: @escaping () -> Bool, progress: @escaping (UInt64, UInt64) -> Void) {
+        self.shouldContinue = shouldContinue
+        self.progress = progress
+    }
+    func zipArchiveShouldUnzipFile(at fileIndex: Int, totalFiles: Int, archivePath: String, fileInfo: unz_file_info) -> Bool {
+        shouldContinue()
+    }
+    func zipArchiveProgressEvent(_ loaded: UInt64, total: UInt64) {
+        progress(loaded, total)
+    }
 }
