@@ -603,13 +603,6 @@ enum DemoLocations {
                 let docs = base.appendingPathComponent("Containers/Data/Application/\(id)/Documents", isDirectory: true)
                 try fm.createDirectory(at: docs, withIntermediateDirectories: true)
                 try Data(name.utf8).write(to: docs.appendingPathComponent(name == unnamed ? "Movie.mkv" : "\(name) file.txt"))
-                if name == unnamed {
-                    // Container metadata like iOS writes it, to exercise the name lookup.
-                    let metadata = try PropertyListSerialization.data(
-                        fromPropertyList: ["MCMMetadataIdentifier": "com.firecore.infuse"], format: .binary, options: 0)
-                    try metadata.write(to: docs.deletingLastPathComponent()
-                        .appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
-                }
             }
         } catch {
             return

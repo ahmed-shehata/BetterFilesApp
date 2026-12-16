@@ -91,7 +91,9 @@ struct FileRow: View {
         }
         let date = Format.relative(item.modified)
         if item.isAppFolder {
-            return ["App folder", item.childCountLabel].compactMap { $0 }.joined(separator: " · ")
+            // iOS calls app folders "Documents" and hides which app they're from.
+            let label = item.name == "Documents" ? "App folder · hold to name" : "App folder"
+            return [label, item.childCountLabel].compactMap { $0 }.joined(separator: " · ")
         }
         if item.isDirectory {
             guard let count = item.childCountLabel else { return date }

@@ -140,54 +140,12 @@ final class LocationStore {
         return Self.appName(for: url) ?? location.name
     }
 
-    private static var appNames: [String: String] = [:]
-
-    /// The app an app folder belongs to. Tries the name iOS shows in Files,
-    /// then the container's metadata, and caches what it finds.
+    /// iOS reports every app's folder as "Documents" and doesn't say which
+    /// app owns it, so this rarely finds a name; the user names it instead.
     static func appName(for url: URL) -> String? {
-        let path = url.standardizedFileURL.path
-        if let cached = appNames[path] { return cached }
-        let folderName = url.lastPathComponent
-        func usable(_ name: String?) -> String? {
-            guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !name.isEmpty, name != folderName, name != "Documents" else { return nil }
-            return name
-        }
-        // The picker's own URL carries the name Files shows, so ask it first.
-        var candidates: [() -> String?] = [{ try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName }]
-        // A fresh URL, so a cached "Documents" from an earlier lookup isn't reused.
-        for variant in [path, path.hasPrefix("/private/") ? String(path.dropFirst(8)) : "/private" + path] {
-            candidates.append {
-                var fresh = URL(fileURLWithPath: variant, isDirectory: true)
-                fresh.removeAllCachedResourceValues()
-                return try? fresh.resourceValues(forKeys: [.localizedNameKey]).localizedName
-            }
-        }
-        candidates.append { FileManager.default.displayName(atPath: path) }
-        candidates.append { AppLookup.app(for: url)?.name }
-        candidates.append { containerAppName(for: url) }
-        for candidate in candidates {
-            if let name = usable(candidate()) {
-                appNames[path] = name
-                return name
-            }
-        }
-        return nil
-    }
-
-    /// iOS keeps the owning app's bundle ID next to each app container.
-    private static func containerAppName(for url: URL) -> String? {
-        guard let bundleID = containerBundleID(for: url), let last = bundleID.split(separator: ".").last else { return nil }
-        return last.prefix(1).uppercased() + last.dropFirst()
-    }
-
-    static func containerBundleID(for url: URL) -> String? {
-        let metadata = url.deletingLastPathComponent()
-            .appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
-        guard let data = try? Data(contentsOf: metadata),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let bundleID = plist["MCMMetadataIdentifier"] as? String else { return nil }
-        return bundleID
+        guard let name = try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName,
+              name != url.lastPathComponent else { return nil }
+        return name
     }
 
     /// Reorders the sidebar list, which leaves out locations merged into On My iPhone.

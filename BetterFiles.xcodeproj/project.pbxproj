@@ -18,7 +18,6 @@
 		2B1679B3F7FEF54A34AE6970 /* BrowserSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */; };
 		2DEDE25AA7BB3AE8CA202182 /* FileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D91A33101851D06D70244C7 /* FileService.swift */; };
 		402B5E266CCBA8883431FA00 /* TransferEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB98741AFED7B716B2BF544 /* TransferEngine.swift */; };
-		49B8259E1C28EE3D8DD95323 /* AppLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC80E2FB37427D11D19A7DA1 /* AppLookup.swift */; };
 		4C19F3483AA827C95F4FB39F /* ZipArchive in Frameworks */ = {isa = PBXBuildFile; productRef = EF986528DA3BAC957184F4FE /* ZipArchive */; };
 		53D833BF6C6A84A6846BE892 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A771747502021EBDC11D5047 /* Assets.xcassets */; };
 		5E014D44E0C4489E87F655D2 /* RecentlyDeletedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B93C7F76C23ED9FA928E396E /* RecentlyDeletedView.swift */; };
@@ -59,7 +58,6 @@
 		B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSettings.swift; sourceTree = "<group>"; };
 		B93C7F76C23ED9FA928E396E /* RecentlyDeletedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeletedView.swift; sourceTree = "<group>"; };
 		BBC565CD8230D7DAB28F7F32 /* RecentlyDeleted.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeleted.swift; sourceTree = "<group>"; };
-		CC80E2FB37427D11D19A7DA1 /* AppLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLookup.swift; sourceTree = "<group>"; };
 		DA476BE66A322C994B703165 /* BetterFilesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterFilesApp.swift; sourceTree = "<group>"; };
 		DBE5729AB6263C94FBBA4F0D /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		E5FCCD746DBF6135ABE21997 /* OnMyIPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnMyIPhoneView.swift; sourceTree = "<group>"; };
@@ -105,7 +103,6 @@
 		1CAD2DF3BF58CFDB6243C12B /* Services */ = {
 			isa = PBXGroup;
 			children = (
-				CC80E2FB37427D11D19A7DA1 /* AppLookup.swift */,
 				5A81F8F7D3A54C79F229F03B /* ArchiveEngine.swift */,
 				502EBAA2B781B3BF62A8D2CF /* ContinuedTransfer.swift */,
 				ECB1153C518B5C10781E9E7E /* FileHasher.swift */,
@@ -292,7 +289,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				49B8259E1C28EE3D8DD95323 /* AppLookup.swift in Sources */,
 				0CE0E2838CF462D8F1845AD1 /* ArchiveEngine.swift in Sources */,
 				BD211D9BCB67E1415374155E /* BetterFilesApp.swift in Sources */,
 				2B1679B3F7FEF54A34AE6970 /* BrowserSettings.swift in Sources */,
@@ -338,7 +334,6 @@
 				PRODUCT_NAME = BetterFiles;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PRIVATE_APP_LOOKUP";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -391,7 +386,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.7.4;
+				MARKETING_VERSION = 0.7.5;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -418,7 +413,6 @@
 				PRODUCT_NAME = BetterFiles;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PRIVATE_APP_LOOKUP";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -477,7 +471,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.7.4;
+				MARKETING_VERSION = 0.7.5;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
