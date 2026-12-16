@@ -6,14 +6,15 @@ BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.2)
+## Features (v0.3)
 
 - Add any number of folders as locations (security-scoped bookmarks)
-- List and grid views with thumbnails
+- List and grid views with thumbnails for photos, videos, PDFs and documents, including files still in iCloud
+- Swipeable full-screen gallery for photos and videos: pinch or double-tap to zoom, videos play inline, iCloud items download as you reach them
 - Sort by name, date, size or kind; folders first; show hidden files
 - Recursive search inside a folder and all its subfolders
 - iCloud aware: see what isn't downloaded, download on tap, remove downloads
-- Quick Look previews with swiping between files
+- Quick Look previews for documents, swiping between files
 - Rename, duplicate, new folder, move, copy, share and delete, with multi-select
 - Get Info with folder sizes and an on-demand SHA-256 checksum
 - Its own folder that also appears in the Files app under On My iPhone

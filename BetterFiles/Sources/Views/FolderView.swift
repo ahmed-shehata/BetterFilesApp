@@ -24,6 +24,7 @@ struct FolderView: View {
     @State private var selection = Set<URL>()
     @State private var editMode: EditMode = .inactive
     @State private var previewURL: URL?
+    @State private var gallery: GalleryLaunch?
     @State private var infoItem: FileItem?
     @State private var renameTarget: FileItem?
     @State private var renameText = ""
@@ -47,8 +48,9 @@ struct FolderView: View {
         return FileSorter.sorted(filtered, by: sortKey, ascending: ascending, foldersFirst: foldersFirst && !isSearching)
     }
 
+    /// Documents swipe through each other in Quick Look; photos and videos use the gallery.
     private var previewURLs: [URL] {
-        visibleItems.filter { !$0.isDirectory && $0.isAvailableLocally }.map(\.url)
+        visibleItems.filter { !$0.isDirectory && !$0.isMedia && $0.isAvailableLocally }.map(\.url)
     }
 
     var body: some View {
@@ -66,6 +68,9 @@ struct FolderView: View {
             }
             .onDisappear { model.stop() }
             .quickLookPreview($previewURL, in: previewURLs)
+            .fullScreenCover(item: $gallery, onDismiss: refresh) { launch in
+                MediaGalleryView(items: launch.items, start: launch.start)
+            }
             .sheet(item: $infoItem) { InfoView(item: $0) }
             .sheet(item: $pendingTransfer) { pending in
                 DestinationPicker(
@@ -302,7 +307,10 @@ struct FolderView: View {
     // MARK: - Actions
 
     private func open(_ item: FileItem) {
-        if item.isAvailableLocally {
+        if item.isMedia {
+            // Every photo and video in this folder (or search), in on-screen order.
+            gallery = GalleryLaunch(items: visibleItems.filter(\.isMedia), start: item.url)
+        } else if item.isAvailableLocally {
             previewURL = item.url
         } else {
             download(item, thenPreview: true)

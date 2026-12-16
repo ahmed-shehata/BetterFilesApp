@@ -16,6 +16,12 @@ struct ItemIcon: View {
                     .scaledToFill()
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: side * 0.14, style: .continuous))
+                if item.isVideo {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: side * 0.22, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.5), radius: 2)
+                }
             } else {
                 Image(systemName: item.symbol)
                     .resizable()
