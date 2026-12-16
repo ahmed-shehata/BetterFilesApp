@@ -153,7 +153,8 @@ final class LocationStore {
                   !name.isEmpty, name != folderName, name != "Documents" else { return nil }
             return name
         }
-        var candidates: [() -> String?] = []
+        // The picker's own URL carries the name Files shows, so ask it first.
+        var candidates: [() -> String?] = [{ try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName }]
         // A fresh URL, so a cached "Documents" from an earlier lookup isn't reused.
         for variant in [path, path.hasPrefix("/private/") ? String(path.dropFirst(8)) : "/private" + path] {
             candidates.append {
@@ -175,13 +176,17 @@ final class LocationStore {
 
     /// iOS keeps the owning app's bundle ID next to each app container.
     private static func containerAppName(for url: URL) -> String? {
+        guard let bundleID = containerBundleID(for: url), let last = bundleID.split(separator: ".").last else { return nil }
+        return last.prefix(1).uppercased() + last.dropFirst()
+    }
+
+    static func containerBundleID(for url: URL) -> String? {
         let metadata = url.deletingLastPathComponent()
             .appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
         guard let data = try? Data(contentsOf: metadata),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let bundleID = plist["MCMMetadataIdentifier"] as? String,
-              let last = bundleID.split(separator: ".").last else { return nil }
-        return last.prefix(1).uppercased() + last.dropFirst()
+              let bundleID = plist["MCMMetadataIdentifier"] as? String else { return nil }
+        return bundleID
     }
 
     /// Reorders the sidebar list, which leaves out locations merged into On My iPhone.
@@ -200,6 +205,10 @@ final class LocationStore {
             let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
             if let existing = locations.firstIndex(where: { resolveWithoutAccess($0)?.standardizedFileURL == url.standardizedFileURL }) {
                 locations[existing].bookmark = bookmark
+                // Adding an app folder again fixes a "Documents" name from before.
+                if locations[existing].name == "Documents", let name = Self.appName(for: url) {
+                    locations[existing].name = name
+                }
             } else {
                 let path = url.standardizedFileURL.path
                 let name = StorageKind.isOnMyIPhoneRoot(path) ? "On My iPhone"

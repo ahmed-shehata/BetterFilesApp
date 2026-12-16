@@ -25,6 +25,16 @@ struct InfoView: View {
                     }
                 }
 
+                if item.isAppFolder {
+                    Section("App Folder") {
+                        LabeledContent("Name from iOS", value: (try? item.url.resourceValues(forKeys: [.localizedNameKey]).localizedName) ?? "None")
+                        LabeledContent("App ID", value: LocationStore.containerBundleID(for: item.url) ?? "Not readable")
+                        Text(item.url.path)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+
                 Section {
                     LabeledContent("Kind", value: item.kindDescription)
                     LabeledContent("Size", value: sizeText)
