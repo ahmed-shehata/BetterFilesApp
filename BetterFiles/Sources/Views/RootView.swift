@@ -8,123 +8,153 @@ struct FolderRoute: Hashable {
     let root: URL
 }
 
-/// The merged On My iPhone view.
-struct OnMyIPhoneRoute: Hashable {}
+/// What the sidebar can show in the detail column.
+enum SidebarItem: Hashable {
+    case onMyDevice
+    case location(UUID)
+    case recentlyDeleted
+    case activity
+}
+
+/// The one folder picker every screen shares. Two `.fileImporter`s in the
+/// same hierarchy fight over presentation, so there's only this one.
+@Observable
+final class FolderPicker {
+    var isPresented = false
+}
+
+/// "On My iPhone" or "On My iPad", as Files calls it.
+enum DeviceStorage {
+    static let name = "On My \(UIDevice.current.model)"
+}
 
 struct RootView: View {
     @Environment(LocationStore.self) private var store
     @Environment(TransferCenter.self) private var transfers
-    @State private var showFolderPicker = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var picker = FolderPicker()
+    @State private var selection: SidebarItem?
+    @State private var path = NavigationPath()
     @State private var renaming: Location?
     @State private var renameText = ""
     @State private var naming: Location?
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    NavigationLink(value: OnMyIPhoneRoute()) {
-                        LocationLabel(title: "On My iPhone", subtitle: onMyIPhoneSubtitle, symbol: StorageKind.onDevice.symbol)
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            NavigationStack(path: $path) {
+                detailRoot
+                    .navigationDestination(for: FolderRoute.self) { route in
+                        FolderView(route: route)
                     }
-                    .accessibilityIdentifier("onMyIPhone")
-                    .moveDisabled(true)
-                    .deleteDisabled(true)
-
-                    let listed = store.listedLocations
-                    ForEach(listed) { location in
-                        locationRow(location)
-                    }
-                    .onDelete { offsets in
-                        offsets.map { listed[$0] }.forEach(store.remove)
-                    }
-                    .onMove(perform: store.moveListed)
-
-                    Button {
-                        showFolderPicker = true
-                    } label: {
-                        Label("Add Folder…", systemImage: "plus.circle.fill")
-                    }
-                    .accessibilityIdentifier("addLocation")
-                } header: {
-                    Text("Locations")
-                } footer: {
-                    Text("Pick any folder in iCloud Drive, On My iPhone, a USB drive or a server. BetterFiles keeps access until you remove it. App folders you add appear inside On My iPhone.")
-                }
-
-                Section {
-                    NavigationLink {
-                        RecentlyDeletedView()
-                    } label: {
-                        LocationLabel(title: "Recently Deleted", subtitle: "Restore or delete forever", symbol: "trash")
-                    }
-                    .accessibilityIdentifier("recentlyDeleted")
-                    NavigationLink {
-                        ActivityView()
-                    } label: {
-                        LocationLabel(title: "Activity", subtitle: "Verified copy and move receipts", symbol: "checkmark.seal")
-                    }
-                    .accessibilityIdentifier("activity")
-                }
             }
-            .navigationTitle("BetterFiles")
-            .task {
-                // Reopen every saved location so interrupted transfers can resume.
-                store.locations.forEach { _ = store.url(for: $0) }
+            .id(selection)
+        }
+        .environment(picker)
+        .onChange(of: selection) { path = NavigationPath() }
+        .onAppear {
+            // iPad opens with something in the detail column, like Files.
+            if sizeClass == .regular, selection == nil { selection = .onMyDevice }
+        }
+        .task {
+            // Reopen every saved location so interrupted transfers can resume.
+            store.locations.forEach { _ = store.url(for: $0) }
+        }
+        .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): urls.forEach(store.add(pickedURL:))
+            case .failure(let error): store.lastError = error.localizedDescription
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if !store.listedLocations.isEmpty { EditButton() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add Folder", systemImage: "plus") { showFolderPicker = true }
-                }
+        }
+        // Waits for the folder picker to finish closing before showing.
+        .task(id: store.nextToName?.id) {
+            guard naming == nil, store.nextToName != nil else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            naming = store.nextToName
+        }
+        .sheet(item: $naming, onDismiss: { naming = nil }) { location in
+            NameAppFolderSheet(location: location) { name in
+                store.rename(location, to: name)
+                naming = nil
             }
-            .navigationDestination(for: FolderRoute.self) { route in
-                FolderView(route: route)
+        }
+        .alert("Rename Location", isPresented: isPresented($renaming)) {
+            TextField("Name", text: $renameText)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if let renaming { store.rename(renaming, to: renameText) }
             }
-            .navigationDestination(for: OnMyIPhoneRoute.self) { _ in
-                OnMyIPhoneView()
-            }
-            .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
-                switch result {
-                case .success(let urls): urls.forEach(store.add(pickedURL:))
-                case .failure(let error): store.lastError = error.localizedDescription
-                }
-            }
-            // Waits for the folder picker to finish closing before showing.
-            .task(id: store.nextToName?.id) {
-                guard naming == nil, store.nextToName != nil else { return }
-                try? await Task.sleep(for: .milliseconds(600))
-                naming = store.nextToName
-            }
-            .sheet(item: $naming, onDismiss: { naming = nil }) { location in
-                NameAppFolderSheet(location: location) { name in
-                    store.rename(location, to: name)
-                    naming = nil
-                }
-            }
-            .alert("Rename Location", isPresented: isPresented($renaming)) {
-                TextField("Name", text: $renameText)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") {
-                    if let renaming { store.rename(renaming, to: renameText) }
-                }
-            }
-            .alert("Couldn't Add Folder", isPresented: Binding(
-                get: { store.lastError != nil },
-                set: { if !$0 { store.lastError = nil } }
-            )) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(store.lastError ?? "")
-            }
+        }
+        .alert("Couldn't Add Folder", isPresented: Binding(
+            get: { store.lastError != nil },
+            set: { if !$0 { store.lastError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.lastError ?? "")
         }
         .safeAreaInset(edge: .bottom) {
             TransferBanner()
         }
     }
 
-    private var onMyIPhoneSubtitle: String {
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        List(selection: $selection) {
+            Section {
+                NavigationLink(value: SidebarItem.onMyDevice) {
+                    LocationLabel(title: DeviceStorage.name, subtitle: onMyDeviceSubtitle, symbol: StorageKind.onDevice.symbol)
+                }
+                .accessibilityIdentifier("onMyIPhone")
+                .moveDisabled(true)
+                .deleteDisabled(true)
+
+                let listed = store.listedLocations
+                ForEach(listed) { location in
+                    locationRow(location)
+                }
+                .onDelete { offsets in
+                    offsets.map { listed[$0] }.forEach(store.remove)
+                }
+                .onMove(perform: store.moveListed)
+
+                Button {
+                    picker.isPresented = true
+                } label: {
+                    Label("Add Folder…", systemImage: "plus.circle.fill")
+                }
+                .accessibilityIdentifier("addLocation")
+            } header: {
+                Text("Locations")
+            } footer: {
+                Text("Pick any folder in iCloud Drive, \(DeviceStorage.name), a USB drive or a server. BetterFiles keeps access until you remove it. App folders you add appear inside \(DeviceStorage.name).")
+            }
+
+            Section {
+                NavigationLink(value: SidebarItem.recentlyDeleted) {
+                    LocationLabel(title: "Recently Deleted", subtitle: "Restore or delete forever", symbol: "trash")
+                }
+                .accessibilityIdentifier("recentlyDeleted")
+                NavigationLink(value: SidebarItem.activity) {
+                    LocationLabel(title: "Activity", subtitle: "Verified copy and move receipts", symbol: "checkmark.seal")
+                }
+                .accessibilityIdentifier("activity")
+            }
+        }
+        .navigationTitle("BetterFiles")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if !store.listedLocations.isEmpty { EditButton() }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add Folder", systemImage: "plus") { picker.isPresented = true }
+            }
+        }
+    }
+
+    private var onMyDeviceSubtitle: String {
         let apps = store.locations.filter { store.placement(of: $0) == .appFolder }.count + 1
         let folders = apps == 1 ? "1 app folder" : "\(apps) app folders"
         return store.onMyIPhoneRoot == nil ? "\(folders) · add more inside" : "Device storage and \(folders)"
@@ -134,7 +164,7 @@ struct RootView: View {
     private func locationRow(_ location: Location) -> some View {
         if let url = store.url(for: location) {
             let kind = StorageKind(url: url)
-            NavigationLink(value: FolderRoute(url: url, title: location.name, root: url)) {
+            NavigationLink(value: SidebarItem.location(location.id)) {
                 LocationLabel(title: location.name, subtitle: kind.label, symbol: kind.symbol)
             }
             .contextMenu {
@@ -143,15 +173,41 @@ struct RootView: View {
                     renaming = location
                 }
                 Button("Remove from BetterFiles", systemImage: "minus.circle", role: .destructive) {
+                    if selection == .location(location.id) { selection = nil }
                     store.remove(location)
                 }
             }
         } else {
             LocationLabel(title: location.name, subtitle: "Unavailable. Remove it and add the folder again.", symbol: "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
+                .selectionDisabled()
                 .swipeActions {
                     Button("Remove", role: .destructive) { store.remove(location) }
                 }
+        }
+    }
+
+    // MARK: - Detail
+
+    @ViewBuilder
+    private var detailRoot: some View {
+        switch selection {
+        case .onMyDevice:
+            OnMyIPhoneView()
+        case .location(let id):
+            if let location = store.locations.first(where: { $0.id == id }), let url = store.url(for: location) {
+                FolderView(route: FolderRoute(url: url, title: location.name, root: url))
+            } else {
+                ContentUnavailableView("Location Unavailable", systemImage: "exclamationmark.triangle",
+                                       description: Text("Remove it and add the folder again."))
+            }
+        case .recentlyDeleted:
+            RecentlyDeletedView()
+        case .activity:
+            ActivityView()
+        case nil:
+            ContentUnavailableView("Pick a Location", systemImage: "sidebar.left",
+                                   description: Text("Choose a location in the sidebar."))
         }
     }
 }

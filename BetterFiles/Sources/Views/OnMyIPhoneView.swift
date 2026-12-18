@@ -6,23 +6,17 @@ import SwiftUI
 struct OnMyIPhoneView: View {
     @Environment(LocationStore.self) private var store
     @Environment(TransferCenter.self) private var transfers
-    @State private var showPicker = false
+    @Environment(FolderPicker.self) private var picker
 
     var body: some View {
         let appFolders = store.appFolders
         Group {
             if let root = store.onMyIPhoneRoot {
-                FolderView(route: FolderRoute(url: root.url, title: "On My iPhone", root: root.url),
+                FolderView(route: FolderRoute(url: root.url, title: DeviceStorage.name, root: root.url),
                            appFolders: appFolders,
-                           onAddAppFolders: { showPicker = true })
+                           onAddAppFolders: { picker.isPresented = true })
             } else {
                 appFoldersOnly(appFolders)
-            }
-        }
-        .fileImporter(isPresented: $showPicker, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): urls.forEach(store.add(pickedURL:))
-            case .failure(let error): store.lastError = error.localizedDescription
             }
         }
     }
@@ -30,7 +24,7 @@ struct OnMyIPhoneView: View {
     /// Before the On My iPhone root itself has been added.
     private func appFoldersOnly(_ appFolders: [LocationStore.AppFolder]) -> some View {
         List {
-            AppFoldersHint(onAdd: { showPicker = true }, dismissible: false)
+            AppFoldersHint(onAdd: { picker.isPresented = true }, dismissible: false)
                 .listRowSeparator(.hidden)
             Section {
                 ForEach(appFolders, id: \.item.url) { folder in
@@ -46,11 +40,11 @@ struct OnMyIPhoneView: View {
                     }
                 }
             } footer: {
-                Text("Add On My iPhone itself too, to see its other folders here. In the picker, go to Browse and pick On My iPhone.")
+                Text("Add \(DeviceStorage.name) itself too, to see its other folders here. In the picker, go to Browse and pick \(DeviceStorage.name).")
             }
         }
         .listStyle(.plain)
-        .navigationTitle("On My iPhone")
+        .navigationTitle(DeviceStorage.name)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -31,7 +31,7 @@ enum StorageKind {
     var label: String {
         switch self {
         case .iCloudDrive: "iCloud Drive"
-        case .onDevice: "On My iPhone"
+        case .onDevice: DeviceStorage.name
         case .appFolder: "BetterFiles folder"
         case .otherApp: "App folder"
         case .external: "Other location"
@@ -181,7 +181,7 @@ final class LocationStore {
                 }
             } else {
                 let path = url.standardizedFileURL.path
-                let name = StorageKind.isOnMyIPhoneRoot(path) ? "On My iPhone"
+                let name = StorageKind.isOnMyIPhoneRoot(path) ? DeviceStorage.name
                     : StorageKind.isOtherAppFolder(path) ? (Self.appName(for: url) ?? url.lastPathComponent)
                     : url.lastPathComponent
                 let location = Location(name: name, bookmark: bookmark)
