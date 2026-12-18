@@ -262,6 +262,9 @@ final class TransferEngine {
     private let onProgress: (Progress) -> Void
     private let fm = FileManager.default
 
+    /// Set once an instant rename was refused, so the rest is copied.
+    private var renameFellBack = false
+
     /// Test hooks (self-test only).
     var forceVerifiedCopy = false
     /// Self-test: treat every location as separate storage (no renames, streamed copies).
@@ -311,6 +314,7 @@ final class TransferEngine {
                 case .directory: try runDirectory(index)
                 case .rename:
                     if try !runRename(index) {
+                            renameFellBack = true
                         // iOS refused the instant move: copy and verify it instead.
                         expandRename(at: index)
                         index -= 1
@@ -508,6 +512,24 @@ final class TransferEngine {
             }
             job.items[index].quarantine = nil
             try TransferStore.save(job)
+        }
+
+        // A move planned file by file (by an older build, or one resumed after
+        // an update) can still be a plain rename when nothing is copied yet.
+        if job.items[index].state == .pending, job.isMove, !renameFellBack,
+           fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path),
+           copiesOnSameVolume(source, target.deletingLastPathComponent()) {
+            removeStalePartials(for: target)
+            do {
+                try FileService.coordinateMove(from: source, to: target)
+                guard fm.fileExists(atPath: target.path) else { throw TransferError.verificationFailed }
+                job.items[index].note = "Moved instantly on the same storage"
+                job.items[index].state = .done
+                return
+            } catch {
+                guard fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path) else { throw error }
+                renameFellBack = true   // copy this and the rest instead
+            }
         }
 
         if job.items[index].state == .pending {

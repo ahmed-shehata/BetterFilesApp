@@ -58,6 +58,7 @@ enum SelfTest {
             ("copy on the same storage is verified", sameStorageCopy),
             ("resume an older build's journal", oldJournalResume),
             ("resume after iOS moves the app's container", containerMoved),
+            ("resumed file-by-file move renames the rest", resumedMoveRenames),
             ("trash, restore and delete forever", trashRestore),
             ("restore recreates missing folder", restoreMissingFolder),
             ("folder into itself is refused", intoItself),
@@ -516,6 +517,27 @@ enum SelfTest {
         try expect(!fm.fileExists(atPath: source.path), "source remains")
         try expect(read(b.appendingPathComponent("legacy.txt")) == "from build 18", "dest wrong")
         return "ok"
+    }
+
+    /// A move planned file by file (as older builds did) and resumed on a
+    /// newer build renames the files it hasn't started instead of copying them.
+    private static func resumedMoveRenames() throws -> String {
+        let folder = a.appendingPathComponent("Planned", isDirectory: true)
+        for n in 1...3 { try write("file \(n)", folder.appendingPathComponent("\(n).txt")) }
+        let first = engine(job(.move, [folder], to: b))
+        first.hookAfterVerify = { _ in throw CancellationError() }
+        do { _ = try first.run() } catch is CancellationError {}
+        let saved = try journal(first.job.id)
+        try expect(saved.items.filter { $0.kind == .file }.count == 3, "fixture wrong: \(saved.items.map(\.kind))")
+        let result = try TransferEngine(job: saved).run()
+        try expect(result.failedCount == 0, "failed: \(result.items.compactMap(\.note))")
+        let instant = result.items.filter { $0.note == "Moved instantly on the same storage" }.count
+        try expect(instant == 2, "renamed \(instant) of 2")
+        for n in 1...3 {
+            try expect(read(b.appendingPathComponent("Planned/\(n).txt")) == "file \(n)", "dest \(n) wrong")
+        }
+        try expect(!fm.fileExists(atPath: folder.path), "source remains")
+        return "\(instant) renamed"
     }
 
     /// An update can give the app a new container folder; a journal saved
