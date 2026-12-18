@@ -141,6 +141,18 @@ final class LocationStore {
         return result
     }
 
+    /// The name BetterFiles shows for a folder: a location's or app folder's
+    /// own name at its root, otherwise the folder's name.
+    func shownName(of folder: URL) -> String {
+        let path = folder.standardizedFileURL.path
+        if path == appFolder.standardizedFileURL.path { return "BetterFiles" }
+        for location in locations {
+            guard let url = url(for: location), url.standardizedFileURL.path == path else { continue }
+            return placement(of: location) == .onMyIPhoneRoot ? DeviceStorage.name : displayName(location, url: url)
+        }
+        return folder.lastPathComponent
+    }
+
     /// App folders arrive named "Documents"; show the app's name instead.
     func displayName(_ location: Location, url: URL) -> String {
         guard location.name == "Documents" else { return location.name }

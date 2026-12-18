@@ -104,7 +104,8 @@ struct FolderView: View {
                     excluded: Set(pending.urls)
                 ) { destination, destinationRoot in
                     transfers.start(pending.isMove ? .move : .copy, sources: pending.urls, to: destination,
-                                    sourceRoot: route.root, destinationRoot: destinationRoot)
+                                    sourceRoot: route.root, destinationRoot: destinationRoot,
+                                    destinationName: store.shownName(of: destination))
                     endSelection()
                 }
             }

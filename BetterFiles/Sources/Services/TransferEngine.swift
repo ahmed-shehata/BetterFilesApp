@@ -54,6 +54,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var format: String?
     /// Archive jobs with a password. The password itself is never saved.
     var isProtected: Bool?
+    /// How the destination is shown, e.g. an app's name instead of "Documents".
+    var destinationName: String?
     var items: [TransferItem] = []
     var planned = false
     var createdAt = Date()
@@ -63,7 +65,7 @@ struct TransferJob: Codable, Identifiable, Hashable {
 
     var title: String {
         let count = sources.count == 1 ? "“\(URL(fileURLWithPath: sources[0]).lastPathComponent)”" : "\(sources.count) items"
-        let folder = URL(fileURLWithPath: destinationFolder).lastPathComponent
+        let folder = destinationName ?? URL(fileURLWithPath: destinationFolder).lastPathComponent
         switch operation {
         case .copy: return "Copy \(count) to \(folder)"
         case .move: return "Move \(count) to \(folder)"

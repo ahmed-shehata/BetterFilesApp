@@ -34,16 +34,22 @@ final class TransferCenter {
 
     init() {
         interrupted = TransferStore.unfinished()
+        // Back in the app with a job still going: cover the next trip to the background too.
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.renewBackgroundExecution() }
+        }
     }
 
-    func start(_ operation: TransferJob.Operation, sources: [URL], to folder: URL, sourceRoot: URL, destinationRoot: URL) {
-        let job = TransferJob(
+    func start(_ operation: TransferJob.Operation, sources: [URL], to folder: URL, sourceRoot: URL, destinationRoot: URL,
+               destinationName: String? = nil) {
+        var job = TransferJob(
             operation: operation,
             sources: sources.map(\.path),
             destinationFolder: folder.path,
             sourceRoot: sourceRoot.path,
             destinationRoot: destinationRoot.path
         )
+        job.destinationName = destinationName
         queue.append(job)
         pump()
     }
@@ -168,10 +174,14 @@ final class TransferCenter {
     /// Prefers iOS 26's continued processing (keeps running, system Live
     /// Activity with progress and cancel). Otherwise asks for the usual short
     /// background time; if that runs out the job stops and can be resumed.
+    ///
+    /// When iOS ends the background time, the job is NOT cancelled:
+    /// the app is simply suspended mid-job and carries on when reopened.
+    /// If iOS quits the app instead, the journal resumes it on next launch.
     private func beginBackgroundExecution(for job: TransferJob) {
         if #available(iOS 26.0, *),
            let task = ContinuedTransfer.begin(for: job, onExpire: { [weak self] in
-               Task { @MainActor in self?.work?.cancel() }
+               Task { @MainActor in self?.backgroundTimeEnded() }
            }) {
             continued = task
             Logger.transfers.notice("Started \(job.title, privacy: .public) with continued processing")
@@ -179,9 +189,26 @@ final class TransferCenter {
         }
         Logger.transfers.notice("Started \(job.title, privacy: .public) with short background time")
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BetterFiles transfer") { [weak self] in
-            // Out of background time: stop cleanly; the journal lets it resume.
-            Task { @MainActor in self?.work?.cancel() }
+            // Must end the task right away, or iOS quits the app.
+            MainActor.assumeIsolated { self?.backgroundTimeEnded() }
         }
+    }
+
+    /// iOS took back the background time (or the user stopped the Live Activity).
+    /// Keep the job's place instead of failing it.
+    private func backgroundTimeEnded() {
+        Logger.transfers.notice("Background time ended; job pauses with the app and continues when it's reopened")
+        continued = nil
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+    }
+
+    private func renewBackgroundExecution() {
+        guard let job = active?.job, work != nil, continued == nil, backgroundTask == .invalid else { return }
+        Logger.transfers.notice("Renewing background time for \(job.title, privacy: .public)")
+        beginBackgroundExecution(for: job)
     }
 
     private func endBackgroundExecution(result: TransferJob?) {

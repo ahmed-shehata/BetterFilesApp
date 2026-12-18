@@ -7,7 +7,8 @@ import os
 /// Uses `BGContinuedProcessingTask`: iOS shows the job as a system Live Activity
 /// (Lock Screen and Dynamic Island) with our title, subtitle and progress, and
 /// lets the user cancel it there. Cancelling, or the system ending the task,
-/// calls `onExpire`; the job's journal then lets it resume later.
+/// calls `onExpire`. The job itself keeps going: it pauses with the app and
+/// continues when BetterFiles is opened again.
 @available(iOS 26.0, *)
 final class ContinuedTransfer: @unchecked Sendable {
     private let lock = NSLock()
@@ -59,7 +60,10 @@ final class ContinuedTransfer: @unchecked Sendable {
     private func attach(_ task: BGContinuedProcessingTask) {
         lock.lock()
         defer { lock.unlock() }
-        task.expirationHandler = { [onExpire] in onExpire() }
+        task.expirationHandler = { [weak self, onExpire] in
+            self?.expire()
+            onExpire()
+        }
         task.progress.totalUnitCount = 1000
         if let completed {
             // The job finished before iOS started the task.
@@ -90,6 +94,17 @@ final class ContinuedTransfer: @unchecked Sendable {
             task.setTaskCompleted(success: success)
             self.task = nil
         }
+    }
+
+    /// iOS ended the task. Say the job is paused, not failed, then hand it back.
+    private func expire() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard completed == nil, let task else { return }
+        completed = false
+        task.updateTitle(title, subtitle: "Paused · continues when you open BetterFiles")
+        task.setTaskCompleted(success: false)
+        self.task = nil
     }
 
     /// Call with the lock held.
