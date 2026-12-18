@@ -231,6 +231,27 @@ enum FileService {
 
     /// Whether two items are on the same storage, so one can be renamed onto
     /// the other's folder instead of copied.
+    /// Why two places don't count as the same storage, for receipts.
+    static func storageDifference(_ a: URL, _ b: URL) -> String {
+        func volume(_ url: URL) -> Any? {
+            var url = url
+            url.removeAllCachedResourceValues()
+            return try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
+        }
+        if volume(a) == nil || volume(b) == nil { return "iOS didn't say which storage these are on" }
+        return "they're on different storage"
+    }
+
+    /// Short technical summary of an error, for receipts.
+    static func errorSummary(_ error: Error) -> String {
+        let ns = error as NSError
+        var text = "\(ns.domain) \(ns.code)"
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " / \(underlying.domain) \(underlying.code)"
+        }
+        return text
+    }
+
     static func sameVolume(_ a: URL, _ b: URL) -> Bool {
         func volume(_ url: URL) -> NSObject? {
             var url = url

@@ -264,6 +264,8 @@ final class TransferEngine {
 
     /// Set once an instant rename was refused, so the rest is copied.
     private var renameFellBack = false
+    /// Why a move is copying instead of renaming, shown on its receipt.
+    private var copyReason: String?
 
     /// Test hooks (self-test only).
     var forceVerifiedCopy = false
@@ -492,6 +494,8 @@ final class TransferEngine {
             try FileService.coordinateMove(from: source, to: target)
         } catch {
             guard !sameLocation, fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path) else { throw error }
+            copyReason = "iOS refused an instant move (\(FileService.errorSummary(error)))"
+            Logger.transfers.error("Instant move refused: \(String(describing: error), privacy: .public)")
             return false
         }
         guard fm.fileExists(atPath: target.path) else { throw TransferError.verificationFailed }
@@ -516,9 +520,12 @@ final class TransferEngine {
 
         // A move planned file by file (by an older build, or one resumed after
         // an update) can still be a plain rename when nothing is copied yet.
-        if job.items[index].state == .pending, job.isMove, !renameFellBack,
-           fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path),
-           copiesOnSameVolume(source, target.deletingLastPathComponent()) {
+        let sameStorage = copiesOnSameVolume(source, target.deletingLastPathComponent())
+        if job.isMove, !sameStorage, copyReason == nil, !forceVerifiedCopy, !treatAsOtherStorage {
+            copyReason = FileService.storageDifference(source, target.deletingLastPathComponent())
+        }
+        if job.items[index].state == .pending, job.isMove, !renameFellBack, sameStorage,
+           fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path) {
             removeStalePartials(for: target)
             do {
                 try FileService.coordinateMove(from: source, to: target)
@@ -529,6 +536,8 @@ final class TransferEngine {
             } catch {
                 guard fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path) else { throw error }
                 renameFellBack = true   // copy this and the rest instead
+                copyReason = "iOS refused an instant move (\(FileService.errorSummary(error)))"
+                Logger.transfers.error("Instant move refused: \(String(describing: error), privacy: .public)")
             }
         }
 
@@ -564,6 +573,9 @@ final class TransferEngine {
                 throw TransferError.verificationFailed
             }
             job.items[index].state = .verified
+            if job.isMove, job.items[index].note == nil, let copyReason {
+                job.items[index].note = "Copied and verified, not moved instantly: \(copyReason)"
+            }
             try TransferStore.save(job)
             try hookAfterVerify?(job.items[index])
         }
