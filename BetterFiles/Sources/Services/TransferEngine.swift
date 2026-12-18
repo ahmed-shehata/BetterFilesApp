@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// One step of a transfer job, persisted in the job's journal.
 struct TransferItem: Codable, Identifiable, Hashable {
@@ -28,6 +29,11 @@ struct TransferItem: Codable, Identifiable, Hashable {
     var sha256: String?
     /// Temporary name of a source being removed, so an interruption can put it back.
     var quarantine: String?
+    /// The source's modification date when it was copied. A move removes the
+    /// source only if it's unchanged. Missing in journals from older builds,
+    /// which then re-hash the source instead. Seconds since 2001 as a number:
+    /// journals store dates to the whole second, which is too coarse here.
+    var modifiedTime: Double?
     var note: String?
 }
 
@@ -54,6 +60,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var format: String?
     /// Archive jobs with a password. The password itself is never saved.
     var isProtected: Bool?
+    /// The app's container when the job was saved, to follow it if iOS moves it.
+    var homePath: String?
     /// How the destination is shown, e.g. an app's name instead of "Documents".
     var destinationName: String?
     var items: [TransferItem] = []
@@ -111,6 +119,10 @@ enum TransferStore {
     static var jobs: URL { support.appendingPathComponent("Jobs", isDirectory: true) }
     static var receipts: URL { support.appendingPathComponent("Receipts", isDirectory: true) }
 
+    static func journalURL(_ id: UUID) -> URL {
+        jobs.appendingPathComponent("\(id.uuidString).json")
+    }
+
     static func save(_ job: TransferJob) throws {
         try FileManager.default.createDirectory(at: jobs, withIntermediateDirectories: true)
         let data = try JSONEncoder.pretty.encode(job)
@@ -133,7 +145,11 @@ enum TransferStore {
     }
 
     static func unfinished() -> [TransferJob] {
-        load(from: jobs).filter { $0.finishedAt == nil }
+        load(from: jobs).filter { $0.finishedAt == nil }.map { job in
+            var job = job
+            if job.rebaseToCurrentContainer() { try? save(job) }
+            return job
+        }
     }
 
     static func allReceipts() -> [TransferJob] {
@@ -146,13 +162,78 @@ enum TransferStore {
     }
 }
 
+// MARK: - App container moves
+
+extension TransferJob {
+    /// iOS can move the app's own container (a new folder ID) when the app is
+    /// updated, which leaves a saved job pointing at paths that no longer exist.
+    /// Moves the job's paths into the current container. Returns true if any changed.
+    ///
+    /// Older journals didn't record the container, so it's worked out from a
+    /// path that's missing at its old place but present in the current container.
+    mutating func rebaseToCurrentContainer() -> Bool {
+        let home = Self.withoutPrivate(NSHomeDirectory())
+        let oldHome: String
+        if let homePath {
+            oldHome = Self.withoutPrivate(homePath)
+        } else if let inferred = inferOldHome(current: home) {
+            oldHome = inferred
+        } else {
+            homePath = home
+            return false
+        }
+        guard oldHome != home else { return false }
+
+        func map(_ path: String) -> String {
+            let plain = Self.withoutPrivate(path)
+            guard plain == oldHome || plain.hasPrefix(oldHome + "/") else { return path }
+            return home + plain.dropFirst(oldHome.count)
+        }
+        sources = sources.map(map)
+        destinationFolder = map(destinationFolder)
+        sourceRoot = map(sourceRoot)
+        destinationRoot = map(destinationRoot)
+        for index in items.indices {
+            items[index].source = map(items[index].source)
+            if !items[index].destination.isEmpty { items[index].destination = map(items[index].destination) }
+            if let quarantine = items[index].quarantine { items[index].quarantine = map(quarantine) }
+        }
+        homePath = home
+        return true
+    }
+
+    private func inferOldHome(current: String) -> String? {
+        let pattern = #"^(.*/Containers/Data/Application/[0-9A-Fa-f-]{36})(/.*)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let fm = FileManager.default
+        for path in [sourceRoot, destinationRoot, destinationFolder] + sources {
+            let plain = Self.withoutPrivate(path)
+            let range = NSRange(plain.startIndex..., in: plain)
+            guard let match = regex.firstMatch(in: plain, range: range),
+                  let containerRange = Range(match.range(at: 1), in: plain),
+                  let restRange = Range(match.range(at: 2), in: plain) else { continue }
+            let container = String(plain[containerRange])
+            guard container != current, !fm.fileExists(atPath: path),
+                  fm.fileExists(atPath: current + plain[restRange]) else { continue }
+            return container
+        }
+        return nil
+    }
+
+    private static func withoutPrivate(_ path: String) -> String {
+        path.hasPrefix("/private/var/") ? String(path.dropFirst("/private".count)) : path
+    }
+}
+
 /// Runs one transfer job synchronously. Call from a background task; it checks
 /// for cancellation between steps and journals every state change, so a
 /// cancelled or killed job can resume where it stopped.
 ///
-/// For every file: hash the source, check free space, copy without overwriting,
-/// read the copy back and compare hashes. For moves, re-hash the source, rename
-/// it to a temporary name, hash once more and only then delete it.
+/// Moves on the same storage are renamed, like Files does: no data moves.
+/// Otherwise, for every file: copy it while hashing (other storage) or hash and
+/// clone it (same storage), read the copy back and compare. For moves, check the
+/// source is unchanged (same size and date), rename it to a temporary name and
+/// only then delete it.
 final class TransferEngine {
     struct Progress: Sendable {
         var filesDone = 0
@@ -183,6 +264,8 @@ final class TransferEngine {
 
     /// Test hooks (self-test only).
     var forceVerifiedCopy = false
+    /// Self-test: treat every location as separate storage (no renames, streamed copies).
+    var treatAsOtherStorage = false
     var hookAfterCopy: ((URL) throws -> Void)?
     var hookAfterVerify: ((TransferItem) throws -> Void)?
 
@@ -199,6 +282,7 @@ final class TransferEngine {
 
     @discardableResult
     func run() throws -> TransferJob {
+        if job.homePath == nil { job.homePath = NSHomeDirectory() }
         if !job.planned {
             try plan()
             job.planned = true
@@ -209,7 +293,9 @@ final class TransferEngine {
         progress.bytesDone = job.items.filter { $0.kind == .file && ($0.state == .done || $0.state == .failed) }
             .reduce(0) { $0 + $1.size }
 
-        for index in job.items.indices {
+        var index = 0
+        while index < job.items.count {
+            defer { index += 1 }
             let item = job.items[index]
             if item.state == .done || item.state == .failed { continue }
             if Task.isCancelled { try TransferStore.save(job); throw CancellationError() }
@@ -218,13 +304,18 @@ final class TransferEngine {
             progress.currentSize = item.kind == .file ? item.size : 0
             progress.currentFraction = 0
             phase = 0
-            // Copy: hash, copy, read back. Move adds: re-hash, hash in quarantine.
-            phases = job.isMove ? 5 : 3
+            phases = phaseCount(for: item)
             report(force: true)
             do {
                 switch item.kind {
                 case .directory: try runDirectory(index)
-                case .rename: try runRename(index)
+                case .rename:
+                    if try !runRename(index) {
+                        // iOS refused the instant move: copy and verify it instead.
+                        expandRename(at: index)
+                        index -= 1
+                        continue
+                    }
                 case .file: try runFile(index)
                 }
             } catch is CancellationError {
@@ -233,6 +324,7 @@ final class TransferEngine {
             } catch {
                 job.items[index].state = .failed
                 job.items[index].note = error.localizedDescription
+                Logger.transfers.error("\(item.kind.rawValue, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             }
             try TransferStore.save(job)
             if item.kind != .directory {
@@ -248,6 +340,39 @@ final class TransferEngine {
         job.finishedAt = Date()
         try TransferStore.finish(job)
         return job
+    }
+
+    /// Same storage: hash, clone, read back. Other storage: copy while hashing,
+    /// read back. Old journals' moves also re-hash the source twice.
+    private func phaseCount(for item: TransferItem) -> Int {
+        guard item.kind == .file else { return 1 }
+        let target = URL(fileURLWithPath: item.destination).deletingLastPathComponent()
+        var count = copiesOnSameVolume(URL(fileURLWithPath: item.source), target) ? 3 : 2
+        if job.isMove && item.state != .pending && item.modifiedTime == nil { count += 2 }
+        return count
+    }
+
+    private func copiesOnSameVolume(_ source: URL, _ targetFolder: URL) -> Bool {
+        !forceVerifiedCopy && !treatAsOtherStorage && FileService.sameVolume(source, targetFolder)
+    }
+
+    /// Replaces a rename iOS refused with the verified copy steps for it.
+    private func expandRename(at index: Int) {
+        let source = URL(fileURLWithPath: job.items[index].source)
+        let target = URL(fileURLWithPath: job.items[index].destination)
+        let isDirectory = (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        var replacement: [TransferItem]
+        if isDirectory {
+            replacement = [TransferItem(kind: .directory, source: source.path, destination: target.path)]
+            replacement += planTree(source, into: target)
+        } else {
+            let size = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+            replacement = [TransferItem(kind: .file, source: source.path, destination: target.path, size: size)]
+        }
+        job.items.replaceSubrange(index...index, with: replacement)
+        progress.filesTotal = job.fileCount
+        progress.bytesTotal = job.totalBytes
+        try? TransferStore.save(job)
     }
 
     // MARK: - Progress
@@ -300,7 +425,7 @@ final class TransferEngine {
             )
             reserved.insert(target.path)
 
-            if job.isMove && sameLocation {
+            if job.isMove && (sameLocation || copiesOnSameVolume(source, destinationFolder)) {
                 items.append(TransferItem(kind: .rename, source: path, destination: target.path))
             } else if isDirectory {
                 items.append(TransferItem(kind: .directory, source: path, destination: target.path))
@@ -349,17 +474,26 @@ final class TransferEngine {
         job.items[index].state = .done
     }
 
-    private func runRename(_ index: Int) throws {
+    /// Returns false if iOS won't rename across these locations, so the caller
+    /// copies instead. Within one location a failure is a real error.
+    private func runRename(_ index: Int) throws -> Bool {
         let source = URL(fileURLWithPath: job.items[index].source)
         let target = URL(fileURLWithPath: job.items[index].destination)
         if !fm.fileExists(atPath: source.path), fm.fileExists(atPath: target.path) {
             job.items[index].state = .done   // finished before an interruption
-            return
+            return true
         }
-        try FileService.coordinateMove(from: source, to: target)
+        let sameLocation = job.sourceRoot == job.destinationRoot
+        do {
+            try FileService.coordinateMove(from: source, to: target)
+        } catch {
+            guard !sameLocation, fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path) else { throw error }
+            return false
+        }
         guard fm.fileExists(atPath: target.path) else { throw TransferError.verificationFailed }
-        job.items[index].note = "Moved within the same location"
+        job.items[index].note = sameLocation ? "Moved within the same location" : "Moved instantly on the same storage"
         job.items[index].state = .done
+        return true
     }
 
     private func runFile(_ index: Int) throws {
@@ -378,22 +512,29 @@ final class TransferEngine {
 
         if job.items[index].state == .pending {
             guard fm.fileExists(atPath: source.path) else { throw TransferError.missingSource }
-            let original = try hash(source)
-            job.items[index].sha256 = original.hash
-            job.items[index].size = original.size
-            progress.currentSize = original.size
+            job.items[index].modifiedTime = modificationDate(of: source)?.timeIntervalSinceReferenceDate
+            removeStalePartials(for: target)
 
+            let original: FileHasher.Digest
             if fm.fileExists(atPath: target.path) {
                 // Left by an interrupted run. Keep it if it's already identical.
+                original = try hash(source)
                 let existing = try? FileHasher.coordinatedSHA256(of: target)
                 if existing != original {
                     try RecentlyDeleted.trash(target, root: URL(fileURLWithPath: job.destinationRoot))
                     job.items[index].note = "Replaced an incomplete copy from an interrupted run (kept in Recently Deleted)"
                     try copy(source, to: target, size: original.size)
                 }
-            } else {
+            } else if copiesOnSameVolume(source, target.deletingLastPathComponent()) {
+                // Same storage: cloning is near-instant, so hash first, then clone.
+                original = try hash(source)
                 try copy(source, to: target, size: original.size)
+            } else {
+                original = try streamCopy(source, to: target)
             }
+            job.items[index].sha256 = original.hash
+            job.items[index].size = original.size
+            progress.currentSize = original.size
 
             let readBack = try hash(target)
             guard readBack == original else {
@@ -423,6 +564,52 @@ final class TransferEngine {
         try hookAfterCopy?(target)
     }
 
+    /// Copy to other storage, hashing in the same read.
+    private func streamCopy(_ source: URL, to target: URL) throws -> FileHasher.Digest {
+        let size = max(progress.currentSize, 1)
+        try checkSpace(for: progress.currentSize, at: target.deletingLastPathComponent())
+        progress.verb = "Copying"
+        defer { progress.verb = "Verifying"; phase += 1; advance(phaseFraction: 0) }
+        let digest = try FileHasher.coordinatedCopy(from: source, to: target) { [self] bytes in
+            advance(phaseFraction: Double(bytes) / Double(size))
+        }
+        if let modified = modificationDate(of: source) {
+            try? fm.setAttributes([.modificationDate: modified], ofItemAtPath: target.path)
+        }
+        try hookAfterCopy?(target)
+        return digest
+    }
+
+    private func modificationDate(of url: URL) -> Date? {
+        var url = url
+        url.removeAllCachedResourceValues()
+        return try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
+    /// Half-written copies left by a quit app, for this file only.
+    private func removeStalePartials(for target: URL) {
+        let folder = target.deletingLastPathComponent()
+        let suffix = "-" + target.lastPathComponent
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasPrefix(".bf-copying-") && name.hasSuffix(suffix) {
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    /// The source still looks exactly as it did when it was copied.
+    private func sourceUnchanged(_ source: URL, index: Int, expected: String) throws -> Bool {
+        if let recorded = job.items[index].modifiedTime {
+            var url = source
+            url.removeAllCachedResourceValues()
+            let values = try url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            guard let now = values.contentModificationDate, let size = values.fileSize else { return false }
+            return Int64(size) == job.items[index].size
+                && abs(now.timeIntervalSinceReferenceDate - recorded) < 0.000_001
+        }
+        // Journal from an older build: no date was recorded, so hash it.
+        return try hash(source).hash == expected
+    }
+
     private func removeVerifiedSource(_ index: Int, source: URL, target: URL) throws {
         guard let expected = job.items[index].sha256 else { throw TransferError.verificationFailed }
         guard fm.fileExists(atPath: source.path) else {
@@ -430,7 +617,7 @@ final class TransferEngine {
             guard try FileHasher.coordinatedSHA256(of: target).hash == expected else { throw TransferError.verificationFailed }
             return
         }
-        guard try hash(source).hash == expected else { throw TransferError.sourceChanged }
+        guard try sourceUnchanged(source, index: index, expected: expected) else { throw TransferError.sourceChanged }
 
         let quarantine = source.deletingLastPathComponent()
             .appendingPathComponent(".bf-removing-\(UUID().uuidString.prefix(8))-\(source.lastPathComponent)")
@@ -438,7 +625,9 @@ final class TransferEngine {
         try TransferStore.save(job)
         try FileService.coordinateMove(from: source, to: quarantine)
         do {
-            guard try hash(quarantine).hash == expected else { throw TransferError.sourceChanged }
+            if job.items[index].modifiedTime == nil {
+                guard try hash(quarantine).hash == expected else { throw TransferError.sourceChanged }
+            }
             try FileService.coordinateRemove(quarantine)
         } catch {
             _ = try? FileService.coordinateMove(from: quarantine, to: source)

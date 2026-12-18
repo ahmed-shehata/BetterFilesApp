@@ -54,6 +54,10 @@ enum SelfTest {
             ("resume after crash during removal", resumeFromQuarantine),
             ("resume replaces partial copy", resumePartial),
             ("same-location move is a rename", sameLocationRename),
+            ("move to another location on the same storage is instant", sameStorageMove),
+            ("copy on the same storage is verified", sameStorageCopy),
+            ("resume an older build's journal", oldJournalResume),
+            ("resume after iOS moves the app's container", containerMoved),
             ("trash, restore and delete forever", trashRestore),
             ("restore recreates missing folder", restoreMissingFolder),
             ("folder into itself is refused", intoItself),
@@ -123,8 +127,12 @@ enum SelfTest {
                     sourceRoot: (sourceRoot ?? a).path, destinationRoot: (destinationRoot ?? b).path)
     }
 
+    /// A and B share storage on the Simulator; most cases test the copy path
+    /// used between different storage.
     private static func engine(_ job: TransferJob) -> TransferEngine {
-        TransferEngine(job: job)
+        let engine = TransferEngine(job: job)
+        engine.treatAsOtherStorage = true
+        return engine
     }
 
     private static func journal(_ id: UUID) throws -> TransferJob {
@@ -462,6 +470,78 @@ enum SelfTest {
         try expect(result.items.first?.kind == .rename, "not a rename")
         try expect(read(sub.appendingPathComponent("local.txt")) == "rename me", "dest wrong")
         try expect(!fm.fileExists(atPath: source.path), "source remains")
+        return "ok"
+    }
+
+    private static func sameStorageMove() throws -> String {
+        let folder = a.appendingPathComponent("Instant", isDirectory: true)
+        try write("one", folder.appendingPathComponent("1.txt"))
+        try write("two", folder.appendingPathComponent("Sub/2.txt"))
+        let result = try TransferEngine(job: job(.move, [folder], to: b)).run()
+        try expect(result.items.count == 1 && result.items[0].kind == .rename, "not a rename: \(result.items.map(\.kind))")
+        try expect(result.failedCount == 0, "failed: \(result.items[0].note ?? "")")
+        try expect(read(b.appendingPathComponent("Instant/Sub/2.txt")) == "two", "dest wrong")
+        try expect(!fm.fileExists(atPath: folder.path), "source remains")
+        return result.items[0].note ?? ""
+    }
+
+    private static func sameStorageCopy() throws -> String {
+        let source = a.appendingPathComponent("clone.txt")
+        try write("clone me", source)
+        let result = try TransferEngine(job: job(.copy, [source], to: b)).run()
+        try expect(result.failedCount == 0 && result.items[0].sha256 != nil, "not verified")
+        try expect(read(source) == "clone me" && read(b.appendingPathComponent("clone.txt")) == "clone me", "contents wrong")
+        return "ok"
+    }
+
+    /// A move journaled by build 18 (no modification date, source verified
+    /// but not yet removed) must still finish after updating.
+    private static func oldJournalResume() throws -> String {
+        let source = a.appendingPathComponent("legacy.txt")
+        try write("from build 18", source)
+        let first = engine(job(.move, [source], to: b))
+        first.hookAfterVerify = { _ in throw CancellationError() }
+        do { _ = try first.run() } catch is CancellationError {}
+        // Strip the field older builds didn't write, straight from the JSON on disk.
+        let file = TransferStore.journalURL(first.job.id)
+        var object = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        var items = object["items"] as! [[String: Any]]
+        items[0].removeValue(forKey: "modifiedTime")
+        object["items"] = items
+        try JSONSerialization.data(withJSONObject: object).write(to: file)
+        let saved = try journal(first.job.id)
+        try expect(saved.items[0].modifiedTime == nil && saved.items[0].state == .verified, "fixture wrong")
+        let result = try engine(saved).run()
+        try expect(result.failedCount == 0, "resume failed: \(result.items[0].note ?? "")")
+        try expect(!fm.fileExists(atPath: source.path), "source remains")
+        try expect(read(b.appendingPathComponent("legacy.txt")) == "from build 18", "dest wrong")
+        return "ok"
+    }
+
+    /// An update can give the app a new container folder; a journal saved
+    /// before it must follow the files to their new place.
+    private static func containerMoved() throws -> String {
+        let source = a.appendingPathComponent("moved-home.txt")
+        try write("still here", source)
+        let first = engine(job(.move, [source], to: b))
+        first.hookAfterCopy = { _ in throw CancellationError() }
+        do { _ = try first.run() } catch is CancellationError {}
+        // Rewrite the journal as if it was saved under another container ID,
+        // like a journal from before an update (older builds kept no homePath).
+        let home = NSHomeDirectory()
+        let fake = (home as NSString).deletingLastPathComponent + "/00000000-0000-0000-0000-000000000000"
+        let file = TransferStore.journalURL(first.job.id)
+        let text = try String(contentsOf: file, encoding: .utf8)
+            .replacingOccurrences(of: home.replacingOccurrences(of: "/", with: "\\/"), with: fake.replacingOccurrences(of: "/", with: "\\/"))
+            .replacingOccurrences(of: home, with: fake)
+        var object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+        object.removeValue(forKey: "homePath")
+        try JSONSerialization.data(withJSONObject: object).write(to: file)
+        try expect(try journal(first.job.id).sources[0].hasPrefix(home), "journal not rebased on load")
+        let result = try engine(try journal(first.job.id)).run()
+        try expect(result.failedCount == 0, "resume failed: \(result.items.map { $0.note ?? "" })")
+        try expect(!fm.fileExists(atPath: source.path), "source remains")
+        try expect(read(b.appendingPathComponent("moved-home.txt")) == "still here", "dest wrong")
         return "ok"
     }
 

@@ -229,6 +229,18 @@ enum FileService {
         if let error = coordinationError ?? bodyError { throw error }
     }
 
+    /// Whether two items are on the same storage, so one can be renamed onto
+    /// the other's folder instead of copied.
+    static func sameVolume(_ a: URL, _ b: URL) -> Bool {
+        func volume(_ url: URL) -> NSObject? {
+            var url = url
+            url.removeAllCachedResourceValues()
+            return (try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier) as? NSObject
+        }
+        guard let first = volume(a), let second = volume(b) else { return false }
+        return first.isEqual(second)
+    }
+
     /// Atomic rename within the same storage.
     static func coordinateMove(from source: URL, to target: URL) throws {
         let coordinator = NSFileCoordinator()
