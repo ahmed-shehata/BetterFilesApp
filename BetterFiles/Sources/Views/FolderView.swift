@@ -458,6 +458,14 @@ struct FolderView: View {
                     Button("Select", systemImage: "checkmark.circle") {
                         withAnimation { editMode = .active }
                     }
+                    Divider()
+                    Button("Get Info", systemImage: "info.circle") {
+                        if var current = FileItem(listingURL: route.url) {
+                            current.name = route.title
+                            infoItem = current
+                        }
+                    }
+                    .accessibilityIdentifier("folderInfo")
                 } label: {
                     Label("Options", systemImage: "ellipsis.circle")
                 }

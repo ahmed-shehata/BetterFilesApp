@@ -89,10 +89,26 @@ enum FileService {
     }
 
     /// Total size of a folder's contents. Undownloaded cloud files are skipped.
-    static func folderSize(_ url: URL) async -> (bytes: Int64, files: Int) {
-        await Task.detached(priority: .utility) {
-            folderSizeSync(url)
-        }.value
+    /// A folder's total size, including iCloud files that aren't downloaded.
+    struct FolderSize: Sendable {
+        var bytes: Int64 = 0
+        var files = 0
+        var folders = 0
+        /// Part of `bytes` that lives only in iCloud for now.
+        var cloudBytes: Int64 = 0
+        var cloudFiles = 0
+        var finished = false
+    }
+
+    /// Adds up a folder, reporting the running total a few times a second.
+    static func folderSizes(_ url: URL) -> AsyncStream<FolderSize> {
+        AsyncStream { continuation in
+            let task = Task.detached(priority: .utility) {
+                continuation.yield(folderSizeSync(url) { continuation.yield($0) })
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     private static func searchSync(_ needle: String, in root: URL, includeHidden: Bool, limit: Int) -> [FileItem] {
@@ -120,26 +136,55 @@ enum FileService {
         return results
     }
 
-    private static func folderSizeSync(_ url: URL) -> (bytes: Int64, files: Int) {
-        var total: Int64 = 0
-        var count = 0
-        guard let enumerator = FileManager.default.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey],
-            options: []
-        ) else { return (0, 0) }
+    private static func folderSizeSync(_ url: URL, progress: (FolderSize) -> Void) -> FolderSize {
+        var size = FolderSize()
+        let keys: [URLResourceKey] = [.fileSizeKey, .isDirectoryKey, .ubiquitousItemDownloadingStatusKey]
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: []) else {
+            size.finished = true
+            return size
+        }
+        var lastReport = Date()
         while let child = enumerator.nextObject() as? URL {
             if Task.isCancelled { break }
-            if isInternal(child.lastPathComponent) {
+            let name = child.lastPathComponent
+            if isInternal(name) {
                 enumerator.skipDescendants()
                 continue
             }
-            let values = try? child.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-            if values?.isDirectory == true { continue }
-            total += Int64(values?.fileSize ?? 0)
-            count += 1
+            if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                // Older iCloud placeholder: the real size is inside it.
+                let bytes = placeholderSize(child)
+                size.bytes += bytes
+                size.cloudBytes += bytes
+                size.files += 1
+                size.cloudFiles += 1
+            } else {
+                let values = try? child.resourceValues(forKeys: Set(keys))
+                if values?.isDirectory == true {
+                    size.folders += 1
+                    continue
+                }
+                let bytes = Int64(values?.fileSize ?? 0)
+                size.bytes += bytes
+                size.files += 1
+                if values?.ubiquitousItemDownloadingStatus == .notDownloaded {
+                    size.cloudBytes += bytes
+                    size.cloudFiles += 1
+                }
+            }
+            if Date().timeIntervalSince(lastReport) > 0.25 {
+                progress(size)
+                lastReport = Date()
+            }
         }
-        return (total, count)
+        size.finished = !Task.isCancelled
+        return size
+    }
+
+    private static func placeholderSize(_ url: URL) -> Int64 {
+        guard let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return 0 }
+        return (plist["NSURLFileSizeKey"] as? NSNumber)?.int64Value ?? 0
     }
 
     // MARK: - Helpers

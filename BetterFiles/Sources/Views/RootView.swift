@@ -38,6 +38,7 @@ struct RootView: View {
     @State private var renaming: Location?
     @State private var renameText = ""
     @State private var naming: Location?
+    @State private var infoItem: FileItem?
 
     var body: some View {
         NavigationSplitView {
@@ -79,6 +80,7 @@ struct RootView: View {
                 naming = nil
             }
         }
+        .sheet(item: $infoItem) { InfoView(item: $0) }
         .alert("Rename Location", isPresented: isPresented($renaming)) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) {}
@@ -124,6 +126,7 @@ struct RootView: View {
                     picker.isPresented = true
                 } label: {
                     Label("Add Folder…", systemImage: "plus.circle.fill")
+                        .foregroundStyle(Color.accentColor)
                 }
                 .accessibilityIdentifier("addLocation")
             } header: {
@@ -168,6 +171,12 @@ struct RootView: View {
                 LocationLabel(title: location.name, subtitle: kind.label, symbol: kind.symbol)
             }
             .contextMenu {
+                Button("Get Info", systemImage: "info.circle") {
+                    if var item = FileItem(listingURL: url) {
+                        item.name = location.name
+                        infoItem = item
+                    }
+                }
                 Button("Rename", systemImage: "pencil") {
                     renameText = location.name
                     renaming = location

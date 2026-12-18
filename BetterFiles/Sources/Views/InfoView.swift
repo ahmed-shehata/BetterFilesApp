@@ -4,7 +4,7 @@ struct InfoView: View {
     let item: FileItem
 
     @Environment(\.dismiss) private var dismiss
-    @State private var folderSize: (bytes: Int64, files: Int)?
+    @State private var folderSize: FileService.FolderSize?
     @State private var hash: String?
     @State private var hashing = false
 
@@ -29,7 +29,10 @@ struct InfoView: View {
                     LabeledContent("Kind", value: item.kindDescription)
                     LabeledContent("Size", value: sizeText)
                     if item.isDirectory, let folderSize {
-                        LabeledContent("Contains", value: folderSize.files == 1 ? "1 file" : "\(folderSize.files) files")
+                        LabeledContent("Contains", value: containsText(folderSize))
+                        if folderSize.cloudFiles > 0 {
+                            LabeledContent("In iCloud Only", value: "\(Format.size(folderSize.cloudBytes)) in \(count(folderSize.cloudFiles, "file"))")
+                        }
                     }
                     LabeledContent("Created", value: Format.date(item.created))
                     LabeledContent("Modified", value: Format.date(item.modified))
@@ -67,7 +70,9 @@ struct InfoView: View {
             }
             .task {
                 if item.isDirectory {
-                    folderSize = await FileService.folderSize(item.url)
+                    for await size in FileService.folderSizes(item.url) {
+                        folderSize = size
+                    }
                 }
             }
         }
@@ -89,9 +94,17 @@ struct InfoView: View {
     private var sizeText: String {
         if item.isDirectory {
             guard let folderSize else { return "Calculating…" }
-            return Format.size(folderSize.bytes) + " (downloaded files)"
+            return Format.size(folderSize.bytes) + (folderSize.finished ? "" : " so far…")
         }
         return item.cloud == .notDownloaded ? "Not downloaded" : Format.size(item.size)
+    }
+
+    private func containsText(_ size: FileService.FolderSize) -> String {
+        size.folders == 0 ? count(size.files, "file") : "\(count(size.files, "file")) in \(count(size.folders, "folder"))"
+    }
+
+    private func count(_ n: Int, _ noun: String) -> String {
+        "\(n.formatted()) \(noun)\(n == 1 ? "" : "s")"
     }
 
     private var cloudText: String {
