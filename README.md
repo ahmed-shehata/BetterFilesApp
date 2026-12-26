@@ -1,30 +1,77 @@
-# BetterFiles
+<p align="center">
+  <img src="docs/images/icon.png" width="144" alt="BetterFiles app icon">
+</p>
 
-A faster, friendlier file manager for iPhone and iPad, built with SwiftUI.
+<h1 align="center">BetterFiles</h1>
+
+<p align="center">
+  A faster, friendlier file manager for iPhone and iPad.<br>
+  Native SwiftUI, open source, and careful with your files.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/iOS%20%7C%20iPadOS-17%2B-1f6bff" alt="iOS and iPadOS 17 or newer">
+  <img src="https://img.shields.io/badge/Swift-SwiftUI-f05138" alt="Built with SwiftUI">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#building">Building</a> ·
+  <a href="#acknowledgements">Acknowledgements</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/home.png" width="250" alt="Home screen with locations and saved FTP servers">
+  &nbsp;
+  <img src="docs/images/on-my-iphone.png" width="250" alt="On My iPhone with app folders merged in">
+  &nbsp;
+  <img src="docs/images/ftp-download.png" width="250" alt="Downloading a movie from an FTP server">
+</p>
 
 BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.10)
+## Features
 
-- Add any number of folders as locations (security-scoped bookmarks)
-- Folder rows show how many items each folder contains
-- List and grid views with thumbnails for photos, videos, PDFs and documents, including files still in iCloud
-- Swipeable full-screen gallery for photos and videos: pinch or double-tap to zoom, videos play inline, iCloud items download as you reach them
-- Sort by name, date, size or kind; folders first; show hidden files
-- Recursive search inside a folder and all its subfolders
+**Browse**
+
+- Add any number of folders as locations, with an iPad layout that has a proper sidebar
+- List and grid views with thumbnails, item counts, sorting and hidden files
+- Swipeable full-screen gallery for photos and videos, with zoom and inline playback
+- Search inside a folder and all its subfolders
+- On My iPhone shows device storage with your app folders merged in. iOS only shares the
+  app folders you pick, so a tip at the top helps you add them
 - iCloud aware: see what isn't downloaded, download on tap, remove downloads
-- Quick Look previews for documents, swiping between files
-- Rename, duplicate, new folder, move, copy, share and delete, with multi-select
-- Compress to ZIP or 7z, with or without a password (AES-256); uncompress ZIP, 7z and RAR
-  (including password-protected and multi-part RAR). Tap an archive to extract it
-- Get Info with folder sizes and an on-demand SHA-256 checksum
-- Its own folder that also appears in the Files app under On My iPhone
-- FTP servers: save as many as you like and open one with a tap. Browse, upload, download,
-  rename, delete and make folders, with speed and time remaining
-- On My iPhone works like in Files: device storage with every app folder merged in. iOS only
-  shares the app folders you pick, so a tip at the top lets you add them (several at once)
+
+**Copy and move**
+
+- [Verified copies](#verified-copy-and-move): every file is checked with SHA-256
+- Moves within the same storage are instant where iOS allows it
+- [Interrupted transfers resume](#keeps-going-in-the-background) where they left off, with a
+  Live Activity on iOS 26 and later
+- Alerts when a copy fails or a connection drops
+- [Recently Deleted](#recently-deleted) for every location
+
+**FTP servers**
+
+- Save as many [servers](#ftp-servers) as you like and open one with a tap
+- Upload and download files or whole folders, with speed and time remaining
+- Dropped connections reconnect and continue, in both directions
+
+**Archives**
+
+- [Compress](#compress-and-uncompress) to ZIP or 7z, with or without a password (AES-256)
+- Uncompress ZIP, 7z and RAR, including password-protected and multi-part RAR
+
+**And the rest**
+
+- Rename, duplicate, new folder, share and delete, with multi-select
+- Get Info with full folder sizes and an on-demand SHA-256 checksum
+
+## How it works
 
 ### Verified copy and move
 
@@ -87,15 +134,7 @@ Deleting never erases. Items move to a hidden folder at the root of their own
 location (so an iCloud item stays in iCloud) and stay there until you restore
 them or delete them forever. Restoring recreates missing folders.
 
-### Self-test
-
-Debug builds include an end-to-end self-test of the transfer engine and Recently
-Deleted (crashes mid-move, corruption, source edits, partial copies, memory use
-on a 200 MB file). Launch with `-BetterFilesSelfTest`; results are written to
-`Documents/selftest.json`. To watch long transfers, launch once with
-`-BetterFilesSlowTransfers` (remembered until `-BetterFilesFastTransfers`).
-
-## How access works
+### How access works
 
 iOS apps are sandboxed. BetterFiles uses the system folder picker, so it can only
 see folders you choose. It stores a bookmark for each one, so access survives
@@ -115,6 +154,14 @@ open BetterFiles.xcodeproj
 ```
 
 `Config/Local.xcconfig` is gitignored, so your signing settings stay local.
+
+### Self-test
+
+Debug builds include an end-to-end self-test of the transfer engine and Recently
+Deleted (crashes mid-move, corruption, source edits, partial copies, memory use
+on a 200 MB file). Launch with `-BetterFilesSelfTest`; results are written to
+`Documents/selftest.json`. To watch long transfers, launch once with
+`-BetterFilesSlowTransfers` (remembered until `-BetterFilesFastTransfers`).
 
 ## Acknowledgements
 
