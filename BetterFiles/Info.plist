@@ -24,6 +24,19 @@
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).transfer.*</string>
 	</array>
+	<key>AppGroupIdentifier</key>
+	<string>$(APP_GROUP_ID)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>betterfiles</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>BetterFiles connects to the FTP servers you add on your network.</string>
 	<key>LSRequiresIPhoneOS</key>

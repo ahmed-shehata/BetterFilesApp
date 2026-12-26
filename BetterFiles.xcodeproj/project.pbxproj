@@ -29,9 +29,14 @@
 		775BC64030908455D054E5D8 /* FTPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06510BE13B82D40B59E3E34 /* FTPServer.swift */; };
 		88AB17C2165512215007590E /* FTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A96E33BBECB92641A5B7F7B /* FTPClient.swift */; };
 		91B27D75494299435066F3AF /* DestinationPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 347C913AE9B8BCE014E74C90 /* DestinationPicker.swift */; };
+		96A4856D0AD6CD0306F5471C /* RecentDestinations.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9F9A37261AF0D689D019E54 /* RecentDestinations.swift */; };
 		9DFC1B2CFA377565B567AF70 /* MediaGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 513D026497B5FCE7FD5C2C7D /* MediaGalleryView.swift */; };
+		9E7E4C0B3E421A8DB46E840C /* SharedInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3DD4D46A5376B6AFB62CD7C /* SharedInbox.swift */; };
 		BD211D9BCB67E1415374155E /* BetterFilesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA476BE66A322C994B703165 /* BetterFilesApp.swift */; };
+		BE65945E076DAA7DC55D7E5B /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A01047C3A66699D710BEC00 /* ShareViewController.swift */; };
 		C1C88674DE6347B0B568079A /* FTPEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7932091FB5CF9D128787EA88 /* FTPEngine.swift */; };
+		C8688AF0F0289DDCA29D62E0 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B5EA1E5DA470E54DF967B35D /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C86F8299F1FB7A33ADAE3131 /* SharedInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3DD4D46A5376B6AFB62CD7C /* SharedInbox.swift */; };
 		C97AA336B9D24F5A171B23A7 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 0E895B31444D9204E5E59236 /* ZIPFoundation */; };
 		DAD1BAF385692377BA5F92DB /* InfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FBCE2C6FB9E99CC990B4D2 /* InfoView.swift */; };
 		DED1158D50BE5AB634443B32 /* AlertPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D0E74A5FE29118505940EE /* AlertPresenter.swift */; };
@@ -41,6 +46,30 @@
 		F7755F4D9B6571EAED59AE03 /* RecentlyDeleted.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBC565CD8230D7DAB28F7F32 /* RecentlyDeleted.swift */; };
 		FE4E1E8EA7C0D4B33C821AEB /* ContinuedTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502EBAA2B781B3BF62A8D2CF /* ContinuedTransfer.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		8DBF964C88216C28BA0A423E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6F1AAB311C3CFCD15DB3DB5B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D0E2EEBB01D7177651086E46;
+			remoteInfo = ShareExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		CC7BEC442B8D9A169A8CB0D5 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C8688AF0F0289DDCA29D62E0 /* ShareExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		011B262F33020D80C184BC04 /* ServerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerViews.swift; sourceTree = "<group>"; };
@@ -54,22 +83,29 @@
 		4654A880246300A189DFD6E0 /* PLzmaSDK */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PLzmaSDK; path = Packages/PLzmaSDK; sourceTree = SOURCE_ROOT; };
 		502EBAA2B781B3BF62A8D2CF /* ContinuedTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinuedTransfer.swift; sourceTree = "<group>"; };
 		513D026497B5FCE7FD5C2C7D /* MediaGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaGalleryView.swift; sourceTree = "<group>"; };
+		595936D0D597DE14129044D9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		5A01047C3A66699D710BEC00 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		5A81F8F7D3A54C79F229F03B /* ArchiveEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveEngine.swift; sourceTree = "<group>"; };
 		5D65FC52483373D4A2769EF8 /* TransferViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferViews.swift; sourceTree = "<group>"; };
 		64D0E74A5FE29118505940EE /* AlertPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertPresenter.swift; sourceTree = "<group>"; };
 		67D92418C09430551F658B5E /* FileItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileItem.swift; sourceTree = "<group>"; };
 		700AC5DCFD2D1379F9520FB4 /* CUnrar */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CUnrar; path = Packages/CUnrar; sourceTree = SOURCE_ROOT; };
+		70679D902888F9A83BA8FC64 /* BetterFiles.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BetterFiles.entitlements; sourceTree = "<group>"; };
 		77A1BF139A32D6C92DD84C87 /* BetterFiles.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BetterFiles.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7932091FB5CF9D128787EA88 /* FTPEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTPEngine.swift; sourceTree = "<group>"; };
 		8B57121DC2912AD4822EC16E /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		92731DD78691A4E0E35EBE3F /* ItemViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemViews.swift; sourceTree = "<group>"; };
+		9C52CE0E7930EC635221A3E3 /* ShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		A06510BE13B82D40B59E3E34 /* FTPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTPServer.swift; sourceTree = "<group>"; };
 		A771747502021EBDC11D5047 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSettings.swift; sourceTree = "<group>"; };
+		B5EA1E5DA470E54DF967B35D /* ShareExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B93C7F76C23ED9FA928E396E /* RecentlyDeletedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeletedView.swift; sourceTree = "<group>"; };
+		B9F9A37261AF0D689D019E54 /* RecentDestinations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentDestinations.swift; sourceTree = "<group>"; };
 		BBC565CD8230D7DAB28F7F32 /* RecentlyDeleted.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecentlyDeleted.swift; sourceTree = "<group>"; };
 		DA476BE66A322C994B703165 /* BetterFilesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterFilesApp.swift; sourceTree = "<group>"; };
 		DBE5729AB6263C94FBBA4F0D /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		E3DD4D46A5376B6AFB62CD7C /* SharedInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedInbox.swift; sourceTree = "<group>"; };
 		E5FCCD746DBF6135ABE21997 /* OnMyIPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnMyIPhoneView.swift; sourceTree = "<group>"; };
 		E9CC7584FC3FDEFBE2AF3214 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EAF5C10FFBDAFAD0A799A1C4 /* FolderModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderModel.swift; sourceTree = "<group>"; };
@@ -129,6 +165,14 @@
 			path = Services;
 			sourceTree = "<group>";
 		};
+		20E2CD769D9AD68EE735969A /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				E3DD4D46A5376B6AFB62CD7C /* SharedInbox.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
 		6C863B807D4738C1F64C38FD /* Packages */ = {
 			isa = PBXGroup;
 			children = (
@@ -142,6 +186,7 @@
 			isa = PBXGroup;
 			children = (
 				77A1BF139A32D6C92DD84C87 /* BetterFiles.app */,
+				B5EA1E5DA470E54DF967B35D /* ShareExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -149,6 +194,7 @@
 		77CCFB6EA2909167073D6F84 /* BetterFiles */ = {
 			isa = PBXGroup;
 			children = (
+				70679D902888F9A83BA8FC64 /* BetterFiles.entitlements */,
 				E9CC7584FC3FDEFBE2AF3214 /* Info.plist */,
 				C4FB8D7BA6A84E94DA4545E1 /* Resources */,
 				A027FA61535D67149BC3A9EC /* Sources */,
@@ -163,6 +209,7 @@
 				67D92418C09430551F658B5E /* FileItem.swift */,
 				A06510BE13B82D40B59E3E34 /* FTPServer.swift */,
 				F00501B1F654ACAC97DC7EAD /* Location.swift */,
+				B9F9A37261AF0D689D019E54 /* RecentDestinations.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -173,6 +220,8 @@
 				77CCFB6EA2909167073D6F84 /* BetterFiles */,
 				B6AD4A66B9745ECB12F8C98E /* Config */,
 				6C863B807D4738C1F64C38FD /* Packages */,
+				20E2CD769D9AD68EE735969A /* Shared */,
+				A63F07ECC38721AAAE7E4858 /* ShareExtension */,
 				760DF8203783AD414A8A585C /* Products */,
 			);
 			sourceTree = "<group>";
@@ -187,6 +236,16 @@
 				E60BCAEB389679B6F5FA4454 /* Views */,
 			);
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		A63F07ECC38721AAAE7E4858 /* ShareExtension */ = {
+			isa = PBXGroup;
+			children = (
+				595936D0D597DE14129044D9 /* Info.plist */,
+				9C52CE0E7930EC635221A3E3 /* ShareExtension.entitlements */,
+				5A01047C3A66699D710BEC00 /* ShareViewController.swift */,
+			);
+			path = ShareExtension;
 			sourceTree = "<group>";
 		};
 		B6AD4A66B9745ECB12F8C98E /* Config */ = {
@@ -232,10 +291,12 @@
 				A4D01B2902F7FEC33F9FF145 /* Sources */,
 				FAC51AA664CA15B79735CEC2 /* Resources */,
 				092C1CC822155BE17CF9B5B2 /* Frameworks */,
+				CC7BEC442B8D9A169A8CB0D5 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C4B4216F798A7063DCE56CAA /* PBXTargetDependency */,
 			);
 			name = BetterFiles;
 			packageProductDependencies = (
@@ -248,6 +309,23 @@
 			productReference = 77A1BF139A32D6C92DD84C87 /* BetterFiles.app */;
 			productType = "com.apple.product-type.application";
 		};
+		D0E2EEBB01D7177651086E46 /* ShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6BF0F2DFC0DA10B60A196B79 /* Build configuration list for PBXNativeTarget "ShareExtension" */;
+			buildPhases = (
+				2022EC303152CE6843E3142E /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ShareExtension;
+			packageProductDependencies = (
+			);
+			productName = ShareExtension;
+			productReference = B5EA1E5DA470E54DF967B35D /* ShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -258,6 +336,10 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					739F26EF7207E9235B8B4B8A = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					D0E2EEBB01D7177651086E46 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
@@ -284,6 +366,7 @@
 			projectRoot = "";
 			targets = (
 				739F26EF7207E9235B8B4B8A /* BetterFiles */,
+				D0E2EEBB01D7177651086E46 /* ShareExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -300,6 +383,15 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		2022EC303152CE6843E3142E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BE65945E076DAA7DC55D7E5B /* ShareViewController.swift in Sources */,
+				9E7E4C0B3E421A8DB46E840C /* SharedInbox.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A4D01B2902F7FEC33F9FF145 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -323,11 +415,13 @@
 				E6FC73C0B05BE59FA9CC89E6 /* Location.swift in Sources */,
 				9DFC1B2CFA377565B567AF70 /* MediaGalleryView.swift in Sources */,
 				1739DCAC118C4F0F5D43B7C9 /* OnMyIPhoneView.swift in Sources */,
+				96A4856D0AD6CD0306F5471C /* RecentDestinations.swift in Sources */,
 				F7755F4D9B6571EAED59AE03 /* RecentlyDeleted.swift in Sources */,
 				5E014D44E0C4489E87F655D2 /* RecentlyDeletedView.swift in Sources */,
 				7539A39A91CB84B25C9A2479 /* RootView.swift in Sources */,
 				F1547C03CA43C70301042CFC /* SelfTest.swift in Sources */,
 				6375FB3B9CE046A2922DC420 /* ServerViews.swift in Sources */,
+				C86F8299F1FB7A33ADAE3131 /* SharedInbox.swift in Sources */,
 				680CAD778C2A6812FF4510D3 /* Thumbnails.swift in Sources */,
 				2508DF62321F70C685A6DEFC /* TransferCenter.swift in Sources */,
 				402B5E266CCBA8883431FA00 /* TransferEngine.swift in Sources */,
@@ -337,12 +431,21 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		C4B4216F798A7063DCE56CAA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D0E2EEBB01D7177651086E46 /* ShareExtension */;
+			targetProxy = 8DBF964C88216C28BA0A423E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
 		21F891000F455E4454104685 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = BetterFiles/BetterFiles.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -351,12 +454,30 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
 				PRODUCT_NAME = BetterFiles;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		61D9F237CA36D3F89A66BE08 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).ShareExtension";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
 		};
 		6B949DD0A1F20F8C345100F1 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -406,7 +527,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.10.1;
+				MARKETING_VERSION = 0.11.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -422,6 +543,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = BetterFiles/BetterFiles.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -430,6 +552,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
 				PRODUCT_NAME = BetterFiles;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
@@ -491,7 +614,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.10.1;
+				MARKETING_VERSION = 0.11.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -503,6 +626,23 @@
 			};
 			name = Debug;
 		};
+		AFEF61C3F21715EE5E6ADB6C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).ShareExtension";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -511,6 +651,15 @@
 			buildConfigurations = (
 				993DB37C4B8337C9C991F7EE /* Debug */,
 				6B949DD0A1F20F8C345100F1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6BF0F2DFC0DA10B60A196B79 /* Build configuration list for PBXNativeTarget "ShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AFEF61C3F21715EE5E6ADB6C /* Debug */,
+				61D9F237CA36D3F89A66BE08 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

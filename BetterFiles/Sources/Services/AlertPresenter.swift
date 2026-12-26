@@ -30,6 +30,27 @@ enum AlertPresenter {
         return picked
     }
 
+    /// Closes any open sheet. Returns whether there was one.
+    static func closeSheets() async -> Bool {
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        guard let root = windows.first?.rootViewController else { return false }
+        // Never take an alert away before it's been read.
+        func alertIsOpen() -> Bool {
+            var top: UIViewController? = root
+            while let current = top {
+                if current is UIAlertController { return true }
+                top = current.presentedViewController
+            }
+            return false
+        }
+        while alertIsOpen(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+        guard root.presentedViewController != nil, !Task.isCancelled else { return false }
+        await withCheckedContinuation { continuation in
+            root.dismiss(animated: true) { continuation.resume() }
+        }
+        return true
+    }
+
     /// The front-most screen, or nil while something is opening, closing or already an alert.
     private static func topController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes

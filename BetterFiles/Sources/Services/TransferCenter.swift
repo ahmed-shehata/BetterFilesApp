@@ -26,6 +26,8 @@ final class TransferCenter {
     /// Why an interrupted job stopped, when it wasn't the user's choice.
     private(set) var stopReasons: [UUID: String] = [:]
     private(set) var interrupted: [TransferJob] = []
+    /// Files from the share sheet that still need a place.
+    private(set) var shared: SharedInbox.Batch?
     /// Bumped whenever a job changes files on disk, so open folders reload.
     private(set) var revision = 0
 
@@ -48,6 +50,7 @@ final class TransferCenter {
             MainActor.assumeIsolated {
                 self?.renewBackgroundExecution()
                 self?.resumeAfterBackground()
+                self?.checkShared()
             }
         }
     }
@@ -64,6 +67,51 @@ final class TransferCenter {
         job.destinationName = destinationName
         queue.append(job)
         pump()
+    }
+
+    /// Looks for files from the share sheet that nothing is saving yet.
+    func checkShared() {
+        let jobs = queue + interrupted + (active.map { [$0.job] } ?? [])
+        shared = SharedInbox.waiting(except: Set(jobs.compactMap(\.sharedBatch))).first
+    }
+
+    /// Moves shared files out of the inbox to their place.
+    func save(_ batch: SharedInbox.Batch, to folder: URL, destinationRoot: URL, destinationName: String?) {
+        var job = TransferJob(operation: .move, sources: batch.files.map(\.path), destinationFolder: folder.path,
+                              sourceRoot: batch.folder.path, destinationRoot: destinationRoot.path)
+        job.destinationName = destinationName
+        job.sharedBatch = batch.id
+        queue.append(job)
+        pump()
+        checkShared()
+    }
+
+    func save(_ batch: SharedInbox.Batch, to server: FTPServer, folder: String) {
+        var job = TransferJob(operation: .upload, sources: batch.files.map(\.path), destinationFolder: folder,
+                              sourceRoot: batch.folder.path, destinationRoot: "/")
+        job.destinationName = server.title
+        job.serverID = server.id
+        job.sharedBatch = batch.id
+        startRemote(job)
+        checkShared()
+    }
+
+    /// The user doesn't want these after all. Only the shared copies go; the originals stay.
+    func discard(_ batch: SharedInbox.Batch) {
+        SharedInbox.remove(batch.id)
+        checkShared()
+    }
+
+    /// Clears what was saved. Anything that failed stays, to try again.
+    private func clearShared(_ job: TransferJob) {
+        guard let id = job.sharedBatch else { return }
+        if job.failedCount == 0 {
+            SharedInbox.remove(id)
+        } else {
+            for item in job.items where item.state == .done && job.sources.contains(item.source) {
+                try? FileManager.default.removeItem(atPath: item.source)
+            }
+        }
     }
 
     func download(_ paths: [String], from server: FTPServer, to folder: URL, destinationRoot: URL, destinationName: String?) {
@@ -126,6 +174,7 @@ final class TransferCenter {
         stopReasons[job.id] = nil
         resumeWhenActive.remove(job.id)
         TransferStore.discard(job)
+        if let id = job.sharedBatch { SharedInbox.remove(id) }
     }
 
     /// A folder on this server is open and its connection was lost. A copy that
@@ -222,6 +271,7 @@ final class TransferCenter {
     private func finish(job: TransferJob, result: TransferJob?) {
         if result != nil { passwords[job.id] = nil }
         if let result {
+            clearShared(result)
             lastFinished = result
             if result.failedCount > 0 { raise(.failed(result)) }
             if result.failedCount == 0 {
@@ -237,6 +287,7 @@ final class TransferCenter {
         active = nil
         work = nil
         revision += 1
+        checkShared()
         endBackgroundExecution(result: result)
         pump()
         if work == nil { UIApplication.shared.isIdleTimerDisabled = false }

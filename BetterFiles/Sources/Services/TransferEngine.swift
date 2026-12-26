@@ -84,6 +84,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var destinationName: String?
     /// The saved FTP server a download or upload uses.
     var serverID: UUID?
+    /// The share these files came from. Its copies are cleared once they're saved.
+    var sharedBatch: UUID?
     var items: [TransferItem] = []
     var planned = false
     var createdAt = Date()
@@ -94,6 +96,7 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var title: String {
         let count = sources.count == 1 ? "“\(URL(fileURLWithPath: sources[0]).lastPathComponent)”" : "\(sources.count) items"
         let folder = destinationName ?? URL(fileURLWithPath: destinationFolder).lastPathComponent
+        if sharedBatch != nil { return "Save \(count) to \(folder)" }
         switch operation {
         case .copy: return "Copy \(count) to \(folder)"
         case .move: return "Move \(count) to \(folder)"

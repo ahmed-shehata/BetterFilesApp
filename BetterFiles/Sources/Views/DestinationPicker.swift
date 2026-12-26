@@ -9,6 +9,9 @@ struct DestinationPicker: View {
     let onPick: (URL, URL) -> Void
     /// Also offer saved FTP servers, for copies.
     var onPickServer: ((FTPServer, String) -> Void)?
+    /// Show the last places used, which save with one tap.
+    var showsRecents = false
+    var onCancel: () -> Void = {}
 
     @Environment(LocationStore.self) private var store
     @Environment(FTPServerStore.self) private var servers
@@ -17,6 +20,7 @@ struct DestinationPicker: View {
     var body: some View {
         NavigationStack {
             List {
+                if showsRecents { recents }
                 if !store.locations.isEmpty {
                     Section("Locations") {
                         ForEach(store.locations) { location in
@@ -47,20 +51,64 @@ struct DestinationPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: FolderRoute.self) { route in
                 DestinationFolderView(route: route, actionTitle: actionTitle, excluded: excluded) { url in
-                    dismiss()
-                    onPick(url, route.root)
+                    pick(url, route.root)
                 }
             }
             .navigationDestination(for: RemoteRoute.self) { route in
                 RemoteDestinationView(route: route, actionTitle: actionTitle) { path in
-                    dismiss()
-                    onPickServer?(route.server, path)
+                    pick(route.server, path)
                 }
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        dismiss()
+                        onCancel()
+                    }
                 }
+            }
+        }
+    }
+
+    private func pick(_ folder: URL, _ root: URL) {
+        RecentDestination.add(folder: folder, root: root, store: store)
+        dismiss()
+        onPick(folder, root)
+    }
+
+    private func pick(_ server: FTPServer, _ path: String) {
+        let name = path == "/" || path.isEmpty ? server.title : "\(FTPClient.name(path)) on \(server.title)"
+        RecentDestination.add(RecentDestination(place: .server(server.id), path: path, name: name))
+        dismiss()
+        onPickServer?(server, path)
+    }
+
+    @ViewBuilder
+    private var recents: some View {
+        let options = RecentDestination.all().compactMap { recent -> (recent: RecentDestination, symbol: String, save: () -> Void)? in
+            if case .server(let id) = recent.place {
+                guard onPickServer != nil, let server = servers.server(id) else { return nil }
+                return (recent, "server.rack", { pick(server, recent.path) })
+            }
+            guard let (folder, root) = recent.folder(in: store) else { return nil }
+            return (recent, "clock.arrow.circlepath", { pick(folder, root) })
+        }.prefix(4)
+        if !options.isEmpty {
+            Section {
+                ForEach(options, id: \.recent.id) { option in
+                    Button(action: option.save) {
+                        HStack {
+                            Label(option.recent.name, systemImage: option.symbol)
+                            Spacer()
+                            Text("Save").foregroundStyle(.tint)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+            } header: {
+                Text("Recent")
+            } footer: {
+                Text("Saves straight away.")
             }
         }
     }

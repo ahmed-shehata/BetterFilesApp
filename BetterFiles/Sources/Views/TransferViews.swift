@@ -112,6 +112,7 @@ struct TransferBanner: View {
             let name = files.first.map { URL(fileURLWithPath: $0.destination).lastPathComponent } ?? ""
             return job.operation == .compress ? "Created \(name), checked" : "Extracted to \(name)"
         }
+        if job.sharedBatch != nil, job.failedCount == 0 { return files.count == 1 ? "1 file saved" : "\(files.count) files saved" }
         if job.failedCount == 0, !files.isEmpty, files.allSatisfy({ $0.kind == .rename }) {
             return files.count == 1 ? "Moved instantly within this location" : "\(files.count) items moved instantly within this location"
         }

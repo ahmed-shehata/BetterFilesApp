@@ -68,6 +68,7 @@ access to it until you remove it.
 
 **And the rest**
 
+- [Share sheet](#sharing-to-betterfiles): send files from any app straight to a folder or server
 - Rename, duplicate, new folder, share and delete, with multi-select
 - Get Info with full folder sizes and an on-demand SHA-256 checksum
 
@@ -113,6 +114,13 @@ when you come back.
 FTP has no checksums, so these copies are checked by size only. Connections
 aren't encrypted (no FTPS or SFTP yet). Passwords are kept in the Keychain.
 
+### Sharing to BetterFiles
+
+Pick BetterFiles in any app's share sheet and it opens at "Save here", with your
+recent places one tap away. The share extension only collects the files; the app
+does the saving, so it's checked, resumable and works with FTP servers too. If you
+leave before choosing a place, the files wait until you're back.
+
 ### Compress and uncompress
 
 Compress any items (or a multi-selection) to ZIP or 7z from the context menu.
@@ -157,7 +165,9 @@ cp Config/Local.xcconfig.example Config/Local.xcconfig
 open BetterFiles.xcodeproj
 ```
 
-`Config/Local.xcconfig` is gitignored, so your signing settings stay local.
+`Config/Local.xcconfig` is gitignored, so your signing settings stay local. The app
+and its share extension use an App Group named `group.<your bundle ID>`, which Xcode
+registers for you with automatic signing.
 
 ### Self-test
 

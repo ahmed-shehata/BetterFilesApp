@@ -41,6 +41,7 @@ struct RootView: View {
     @State private var renameText = ""
     @State private var naming: Location?
     @State private var infoItem: FileItem?
+    @State private var saving: SharedInbox.Batch?
     @State private var serverForm: ServerForm.Target?
 
     var body: some View {
@@ -87,6 +88,26 @@ struct RootView: View {
             }
         }
         .sheet(item: $infoItem) { InfoView(item: $0) }
+        .sheet(item: $saving) { batch in
+            DestinationPicker(
+                title: batch.files.count == 1 ? "Save “\(batch.files[0].lastPathComponent)”" : "Save \(batch.files.count) Files",
+                actionTitle: "Save Here", excluded: [],
+                onPick: { folder, root in
+                    transfers.save(batch, to: folder, destinationRoot: root, destinationName: store.shownName(of: folder))
+                },
+                onPickServer: { server, folder in transfers.save(batch, to: server, folder: folder) },
+                showsRecents: true,
+                onCancel: { transfers.discard(batch) }
+            )
+            .interactiveDismissDisabled()
+        }
+        .task(id: transfers.shared) {
+            guard let batch = transfers.shared else { return }
+            // Files were just shared, so that comes before whatever was left open here.
+            if await AlertPresenter.closeSheets() { try? await Task.sleep(for: .milliseconds(600)) }
+            if !Task.isCancelled { saving = batch }
+        }
+        .onOpenURL { _ in transfers.checkShared() }
         .sheet(item: $serverForm) { target in
             ServerForm(target: target) { selection = .server($0.id) }
         }

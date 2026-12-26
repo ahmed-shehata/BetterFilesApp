@@ -22,7 +22,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.10.1"
+    MARKETING_VERSION: "0.11.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   BetterFiles:
@@ -30,7 +30,9 @@ targets:
     platform: iOS
     sources:
       - path: BetterFiles
+      - path: Shared
     dependencies:
+      - target: ShareExtension
       - package: ZIPFoundation
       - package: PLzmaSDK
       - package: CUnrar
@@ -38,6 +40,8 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: BetterFiles/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        CODE_SIGN_ENTITLEMENTS: BetterFiles/BetterFiles.entitlements
         GENERATE_INFOPLIST_FILE: NO
         PRODUCT_NAME: BetterFiles
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -45,3 +49,16 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_PREVIEWS: YES
         SUPPORTS_MACCATALYST: NO
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+      - path: Shared
+    settings:
+      base:
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).ShareExtension
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"

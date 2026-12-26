@@ -3,7 +3,9 @@
 // To build on a device, copy Config/Local.xcconfig.example to
 // Config/Local.xcconfig (gitignored) and set your own team and bundle ID.
 
-PRODUCT_BUNDLE_IDENTIFIER = io.github.betterfiles.BetterFiles
+APP_BUNDLE_ID = io.github.betterfiles.BetterFiles
+// Storage the app shares with its share extension.
+APP_GROUP_ID = group.$(APP_BUNDLE_ID)
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
 
