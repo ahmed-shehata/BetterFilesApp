@@ -27,6 +27,9 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
     private var samples: [(time: Date, bytes: Int64)] = []
     private var moved: Int64 = 0
 
+    /// Files can be unreadable while the device is locked. Set by the app.
+    var isDeviceLocked: () -> Bool = { false }
+
     /// Self-test: seconds to wait before reconnecting.
     var retryDelay: TimeInterval = 2
 
@@ -57,9 +60,9 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
                     self.job.items = []
                     try self.job.operation == .download ? self.planDownload() : self.planUpload()
                 }
-            } catch let error as FTPError where error.isConnectionLoss {
+            } catch let dropped as ConnectionDropped {
                 job.items = []
-                throw ConnectionDropped(reason: error.localizedDescription)
+                throw dropped
             }
             job.planned = true
             try TransferStore.save(job)
@@ -93,11 +96,15 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
                     }
                 }
                 job.items[index].state = .done
-            } catch let error as FTPError where error.isConnectionLoss {
+            } catch let dropped as ConnectionDropped {
                 // The server is gone. Keep the job so it can be resumed, rather
                 // than failing every remaining file one by one.
                 try? TransferStore.save(job)
-                throw ConnectionDropped(reason: error.localizedDescription)
+                throw dropped
+            } catch where Self.isPermissionError(error) && isDeviceLocked() {
+                // Locked files open again after unlocking, so this isn't a failure.
+                try? TransferStore.save(job)
+                throw ConnectionDropped(reason: "The device was locked, so iOS closed the file.")
             } catch is CancellationError {
                 try? TransferStore.save(job)
                 throw CancellationError()
@@ -128,6 +135,7 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
     private func retrying(_ body: (FTPClient) throws -> Void) throws {
         var failures = 0
         var drops = 0
+        var refusals = 0
         while true {
             let before = moved
             do {
@@ -138,7 +146,10 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
                 }
                 try body(client)
                 return
-            } catch let error as FTPError where error.isConnectionLoss {
+            } catch let error as FTPError where error.isConnectionLoss || (error.isLoginFailure && (drops > 0 || moved > 0)) {
+                // A login refused after a drop usually means the server still
+                // counts the old connection. It clears up by itself.
+                //
                 // Stopping also breaks the connection; that isn't a drop.
                 try checkAborted()
                 drops += 1
@@ -147,18 +158,41 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
                 // Nothing copied yet and it can't be reached: say so now.
                 // The total is capped too, for servers that can't resume and
                 // would send the same file from the start forever.
-                if failures >= 5 || drops >= 20 || (!job.planned && failures >= 2) { throw error }
-                progress.bytesPerSecond = nil
-                progress.problem = "Connection dropped. Reconnecting…"
-                samples = []
-                report(force: true)
-                let end = Date().addingTimeInterval(retryDelay * Double(failures))
-                while Date() < end {
-                    try checkAborted()
-                    Thread.sleep(forTimeInterval: 0.1)
+                if failures >= 5 || drops >= 20 || (!job.planned && failures >= 2) {
+                    throw ConnectionDropped(reason: error.localizedDescription)
                 }
+                try pause("Connection dropped. Reconnecting…", for: retryDelay * Double(failures))
+            } catch let error as FTPError where error.isTemporaryRefusal || (error.isRefusal && drops > 0 && refusals < 3) {
+                // Busy, or the file is still held by the connection that dropped.
+                refusals += 1
+                if refusals > 5 { throw error }
+                try pause("The server is busy. Trying again…", for: retryDelay * Double(refusals))
             }
         }
+    }
+
+    private func pause(_ problem: String, for seconds: TimeInterval) throws {
+        progress.bytesPerSecond = nil
+        progress.problem = problem
+        samples = []
+        report(force: true)
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            try checkAborted()
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
+    private static func isPermissionError(_ error: Error) -> Bool {
+        var next: NSError? = error as NSError
+        while let error = next {
+            switch (error.domain, error.code) {
+            case (NSPOSIXErrorDomain, Int(EPERM)), (NSPOSIXErrorDomain, Int(EACCES)),
+                 (NSCocoaErrorDomain, NSFileReadNoPermissionError), (NSCocoaErrorDomain, NSFileWriteNoPermissionError): return true
+            default: next = error.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+        }
+        return false
     }
 
     private func connected() throws -> FTPClient {
@@ -304,8 +338,12 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
         if let expected { setSize(expected, index) }
 
         if !fm.fileExists(atPath: partial.path) {
-            guard fm.createFile(atPath: partial.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+            guard fm.createFile(atPath: partial.path, contents: nil) else {
+                throw errno == EPERM || errno == EACCES ? CocoaError(.fileWriteNoPermission) : CocoaError(.fileWriteUnknown)
+            }
         }
+        // Keep writing after the device locks, even in folders that default to stricter protection.
+        try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: partial.path)
         let file = try FileHandle(forWritingTo: partial)
         defer { try? file.close() }
         var have = Int64(try file.seekToEnd())
@@ -419,7 +457,7 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
             position = begin
         } next: { buffer in
             let count = read(file.fileDescriptor, buffer.baseAddress!, buffer.count)
-            guard count >= 0 else { throw CocoaError(.fileReadUnknown) }
+            guard count >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
             return count
         } sent: { count in
             position += Int64(count)

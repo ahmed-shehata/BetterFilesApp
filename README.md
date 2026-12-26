@@ -106,6 +106,10 @@ file stopped, in both directions (or resends it if the server can't resume).
 If it can't get back in, an alert, or a notification when you're in another
 app, says so and the job waits to be resumed. Nothing is ever overwritten.
 
+The screen stays awake during a transfer, so auto-lock doesn't cut it off. If iOS
+pauses the app after you lock the device or leave, the transfer continues by itself
+when you come back.
+
 FTP has no checksums, so these copies are checked by size only. Connections
 aren't encrypted (no FTPS or SFTP yet). Passwords are kept in the Keychain.
 

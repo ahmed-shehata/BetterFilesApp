@@ -30,6 +30,9 @@ final class TransferCenter {
     private(set) var revision = 0
 
     private var queue: [TransferJob] = []
+    /// Jobs that lost their connection while the app was off screen or the
+    /// device was locked. They carry on by themselves when the app is back.
+    private var resumeWhenActive: Set<UUID> = []
     /// Archive passwords by job, kept in memory only.
     private var passwords: [UUID: String] = [:]
     private var work: Task<TransferJob?, Never>?
@@ -42,7 +45,10 @@ final class TransferCenter {
         interrupted = TransferStore.unfinished()
         // Back in the app with a job still going: cover the next trip to the background too.
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.renewBackgroundExecution() }
+            MainActor.assumeIsolated {
+                self?.renewBackgroundExecution()
+                self?.resumeAfterBackground()
+            }
         }
     }
 
@@ -118,6 +124,7 @@ final class TransferCenter {
         interrupted.removeAll { $0.id == job.id }
         passwords[job.id] = nil
         stopReasons[job.id] = nil
+        resumeWhenActive.remove(job.id)
         TransferStore.discard(job)
     }
 
@@ -165,6 +172,8 @@ final class TransferCenter {
         active = Active(job: job, progress: TransferEngine.Progress())
         lastFinished = nil
         beginBackgroundExecution(for: job)
+        // Auto-lock would suspend the app and cut the connection.
+        UIApplication.shared.isIdleTimerDisabled = true
         let password = passwords[job.id]
 
         let task = Task.detached(priority: .userInitiated) { [weak self] () -> TransferJob? in
@@ -174,7 +183,7 @@ final class TransferCenter {
             let runner: JobRunner = if job.operation.isArchive {
                 ArchiveEngine(job: job, password: password, onProgress: report)
             } else if job.operation.isRemote {
-                FTPEngine(job: job, onProgress: report)
+                Self.ftpEngine(job, report)
             } else {
                 TransferEngine(job: job, onProgress: report)
             }
@@ -230,11 +239,35 @@ final class TransferCenter {
         revision += 1
         endBackgroundExecution(result: result)
         pump()
+        if work == nil { UIApplication.shared.isIdleTimerDisabled = false }
+        resumeAfterBackground()
     }
 
     private func connectionDropped(_ job: TransferJob, reason: String) {
         stopReasons[job.id] = reason
-        raise(.dropped(job, reason: reason))
+        if UIApplication.shared.applicationState == .active {
+            raise(.dropped(job, reason: reason))
+        } else {
+            resumeWhenActive.insert(job.id)
+            TransferNotifier.post(.paused(job))
+        }
+    }
+
+    private func resumeAfterBackground() {
+        guard UIApplication.shared.applicationState == .active else { return }
+        for job in interrupted where resumeWhenActive.contains(job.id) {
+            Logger.transfers.notice("Back on screen; resuming \(job.title, privacy: .public)")
+            resumeWhenActive.remove(job.id)
+            resume(job)
+        }
+    }
+
+    private nonisolated static func ftpEngine(_ job: TransferJob, _ report: @escaping (TransferEngine.Progress) -> Void) -> FTPEngine {
+        let engine = FTPEngine(job: job, onProgress: report)
+        engine.isDeviceLocked = {
+            DispatchQueue.main.sync { !UIApplication.shared.isProtectedDataAvailable }
+        }
+        return engine
     }
 
     private func update(_ progress: TransferEngine.Progress) {

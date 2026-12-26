@@ -425,8 +425,11 @@ struct RemoteFolderView: View {
     /// Checks the connection now and then while this folder is on screen, so a
     /// drop shows up before the next tap. Also keeps the server from hanging up.
     private func watchConnection() async {
+        // Straight after coming back the old connection is probably dead: check first.
+        var isFirst = true
         while scenePhase == .active, !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(20))
+            try? await Task.sleep(for: .seconds(isFirst ? 2 : 20))
+            isFirst = false
             guard !Task.isCancelled else { return }
             guard items != nil, dropped == nil, !isWorking else { continue }
             do {
@@ -440,6 +443,9 @@ struct RemoteFolderView: View {
 
     private func handle(_ error: Error) {
         let isLoss = (error as? FTPError)?.isConnectionLoss == true
+        // Connections always drop while the app is off screen. It's checked
+        // again, and reconnected, when the app comes back.
+        if isLoss, items != nil, UIApplication.shared.applicationState != .active { return }
         if items == nil {
             loadError = error.localizedDescription
         } else if isLoss {

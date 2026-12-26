@@ -33,6 +33,14 @@ enum FTPError: LocalizedError {
         }
     }
 
+    var isLoginFailure: Bool { if case .loginFailed = self { true } else { false } }
+    var isRefusal: Bool { if case .refused = self { true } else { false } }
+
+    /// "Try again later" replies. 452 is a full disk, which waiting won't fix.
+    var isTemporaryRefusal: Bool {
+        if case .refused(let code, _) = self { (400..<500).contains(code) && code != 452 && !isConnectionLoss } else { false }
+    }
+
     /// Worth reconnecting and carrying on, as opposed to an answer from the server.
     var isConnectionLoss: Bool {
         switch self {
