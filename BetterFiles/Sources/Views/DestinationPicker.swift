@@ -7,8 +7,11 @@ struct DestinationPicker: View {
     let actionTitle: String
     let excluded: Set<URL>
     let onPick: (URL, URL) -> Void
+    /// Also offer saved FTP servers, for copies.
+    var onPickServer: ((FTPServer, String) -> Void)?
 
     @Environment(LocationStore.self) private var store
+    @Environment(FTPServerStore.self) private var servers
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -25,9 +28,18 @@ struct DestinationPicker: View {
                         }
                     }
                 }
-                Section("On This iPhone") {
+                Section("On This \(UIDevice.current.model)") {
                     NavigationLink(value: FolderRoute(url: store.appFolder, title: "BetterFiles", root: store.appFolder)) {
                         Label("BetterFiles", systemImage: StorageKind.appFolder.symbol)
+                    }
+                }
+                if onPickServer != nil, !servers.servers.isEmpty {
+                    Section("Servers") {
+                        ForEach(servers.servers) { server in
+                            NavigationLink(value: RemoteRoute(server: server, path: server.startPath, title: server.title)) {
+                                Label(server.title, systemImage: "server.rack")
+                            }
+                        }
                     }
                 }
             }
@@ -37,6 +49,12 @@ struct DestinationPicker: View {
                 DestinationFolderView(route: route, actionTitle: actionTitle, excluded: excluded) { url in
                     dismiss()
                     onPick(url, route.root)
+                }
+            }
+            .navigationDestination(for: RemoteRoute.self) { route in
+                RemoteDestinationView(route: route, actionTitle: actionTitle) { path in
+                    dismiss()
+                    onPickServer?(route.server, path)
                 }
             }
             .toolbar {

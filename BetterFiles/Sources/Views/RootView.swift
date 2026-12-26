@@ -12,6 +12,7 @@ struct FolderRoute: Hashable {
 enum SidebarItem: Hashable {
     case onMyDevice
     case location(UUID)
+    case server(UUID)
     case recentlyDeleted
     case activity
 }
@@ -30,6 +31,7 @@ enum DeviceStorage {
 
 struct RootView: View {
     @Environment(LocationStore.self) private var store
+    @Environment(FTPServerStore.self) private var servers
     @Environment(TransferCenter.self) private var transfers
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var picker = FolderPicker()
@@ -39,6 +41,7 @@ struct RootView: View {
     @State private var renameText = ""
     @State private var naming: Location?
     @State private var infoItem: FileItem?
+    @State private var serverForm: ServerForm.Target?
 
     var body: some View {
         NavigationSplitView {
@@ -48,6 +51,9 @@ struct RootView: View {
                 detailRoot
                     .navigationDestination(for: FolderRoute.self) { route in
                         FolderView(route: route)
+                    }
+                    .navigationDestination(for: RemoteRoute.self) { route in
+                        RemoteFolderView(route: route)
                     }
             }
             .id(selection)
@@ -81,6 +87,9 @@ struct RootView: View {
             }
         }
         .sheet(item: $infoItem) { InfoView(item: $0) }
+        .sheet(item: $serverForm) { target in
+            ServerForm(target: target) { selection = .server($0.id) }
+        }
         .alert("Rename Location", isPresented: isPresented($renaming)) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) {}
@@ -136,12 +145,32 @@ struct RootView: View {
             }
 
             Section {
+                ForEach(servers.servers) { server in
+                    serverRow(server)
+                }
+                .onDelete { offsets in
+                    offsets.map { servers.servers[$0] }.forEach(removeServer)
+                }
+                .onMove(perform: servers.move)
+
+                Button {
+                    serverForm = .add
+                } label: {
+                    Label("Add FTP Server…", systemImage: "plus.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                }
+                .accessibilityIdentifier("addServer")
+            } header: {
+                Text("Servers")
+            }
+
+            Section {
                 NavigationLink(value: SidebarItem.recentlyDeleted) {
                     LocationLabel(title: "Recently Deleted", subtitle: "Restore or delete forever", symbol: "trash")
                 }
                 .accessibilityIdentifier("recentlyDeleted")
                 NavigationLink(value: SidebarItem.activity) {
-                    LocationLabel(title: "Activity", subtitle: "Verified copy and move receipts", symbol: "checkmark.seal")
+                    LocationLabel(title: "Activity", subtitle: "Receipts for copies and moves", symbol: "checkmark.seal")
                 }
                 .accessibilityIdentifier("activity")
             }
@@ -149,12 +178,30 @@ struct RootView: View {
         .navigationTitle("BetterFiles")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                if !store.listedLocations.isEmpty { EditButton() }
+                if !store.listedLocations.isEmpty || !servers.servers.isEmpty { EditButton() }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Add Folder", systemImage: "plus") { picker.isPresented = true }
+                Menu("Add", systemImage: "plus") {
+                    Button("Add Folder…", systemImage: "folder.badge.plus") { picker.isPresented = true }
+                    Button("Add FTP Server…", systemImage: "server.rack") { serverForm = .add }
+                }
             }
         }
+    }
+
+    private func serverRow(_ server: FTPServer) -> some View {
+        NavigationLink(value: SidebarItem.server(server.id)) {
+            LocationLabel(title: server.title, subtitle: server.subtitle, symbol: "server.rack")
+        }
+        .contextMenu {
+            Button("Edit", systemImage: "pencil") { serverForm = .edit(server) }
+            Button("Remove", systemImage: "minus.circle", role: .destructive) { removeServer(server) }
+        }
+    }
+
+    private func removeServer(_ server: FTPServer) {
+        if selection == .server(server.id) { selection = nil }
+        servers.remove(server)
     }
 
     private var onMyDeviceSubtitle: String {
@@ -209,6 +256,12 @@ struct RootView: View {
             } else {
                 ContentUnavailableView("Location Unavailable", systemImage: "exclamationmark.triangle",
                                        description: Text("Remove it and add the folder again."))
+            }
+        case .server(let id):
+            if let server = servers.server(id) {
+                RemoteFolderView(route: RemoteRoute(server: server, path: server.startPath, title: server.title),
+                                 onEdit: { serverForm = .edit(server) })
+                    .id(server)
             }
         case .recentlyDeleted:
             RecentlyDeletedView()

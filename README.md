@@ -6,7 +6,7 @@ BetterFiles works on top of the folders you already have. Add any folder from
 iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
 access to it until you remove it.
 
-## Features (v0.7)
+## Features (v0.10)
 
 - Add any number of folders as locations (security-scoped bookmarks)
 - Folder rows show how many items each folder contains
@@ -21,6 +21,8 @@ access to it until you remove it.
   (including password-protected and multi-part RAR). Tap an archive to extract it
 - Get Info with folder sizes and an on-demand SHA-256 checksum
 - Its own folder that also appears in the Files app under On My iPhone
+- FTP servers: save as many as you like and open one with a tap. Browse, upload, download,
+  rename, delete and make folders, with speed and time remaining
 - On My iPhone works like in Files: device storage with every app folder merged in. iOS only
   shares the app folders you pick, so a tip at the top lets you add them (several at once)
 
@@ -48,6 +50,17 @@ a Live Activity on the Lock Screen and in the Dynamic Island, where it can also
 be stopped. A stopped transfer resumes from its journal next time. On earlier
 versions, or when iOS declines the request, the app asks for the usual short
 background time instead.
+
+### FTP servers
+
+Uploads and downloads use the same queue, journal and Live Activity as copies.
+If the connection drops, BetterFiles reconnects and continues from where the
+file stopped, in both directions (or resends it if the server can't resume).
+If it can't get back in, an alert, or a notification when you're in another
+app, says so and the job waits to be resumed. Nothing is ever overwritten.
+
+FTP has no checksums, so these copies are checked by size only. Connections
+aren't encrypted (no FTPS or SFTP yet). Passwords are kept in the Keychain.
 
 ### Compress and uncompress
 

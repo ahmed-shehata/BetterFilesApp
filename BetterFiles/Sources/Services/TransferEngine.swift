@@ -34,6 +34,8 @@ struct TransferItem: Codable, Identifiable, Hashable {
     /// which then re-hash the source instead. Seconds since 2001 as a number:
     /// journals store dates to the whole second, which is too coarse here.
     var modifiedTime: Double?
+    /// FTP uploads: part of this file may already be on the server.
+    var started: Bool?
     var note: String?
 }
 
@@ -46,7 +48,23 @@ struct TransferJob: Codable, Identifiable, Hashable {
         case compress
         /// Extract the archive in `sources[0]` into `destinationFolder`.
         case extract
+        /// Copy from the FTP server `serverID`; sources are paths on it.
+        case download
+        /// Copy to the FTP server `serverID`; destinations are paths on it.
+        case upload
 
+        var noun: String {
+            switch self {
+            case .copy, .duplicate: "Copy"
+            case .move: "Move"
+            case .compress: "Compress"
+            case .extract: "Uncompress"
+            case .download: "Download"
+            case .upload: "Upload"
+            }
+        }
+
+        var isRemote: Bool { self == .download || self == .upload }
         var isArchive: Bool { self == .compress || self == .extract }
     }
 
@@ -64,6 +82,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var homePath: String?
     /// How the destination is shown, e.g. an app's name instead of "Documents".
     var destinationName: String?
+    /// The saved FTP server a download or upload uses.
+    var serverID: UUID?
     var items: [TransferItem] = []
     var planned = false
     var createdAt = Date()
@@ -82,8 +102,13 @@ struct TransferJob: Codable, Identifiable, Hashable {
             let lock = isProtected == true ? " with password" : ""
             return "Compress \(count) to \(ArchiveFormat(rawValue: format ?? "")?.title ?? "ZIP")\(lock)"
         case .extract: return "Uncompress \(count)"
+        case .download: return "Download \(count) to \(folder)"
+        case .upload: return "Upload \(count) to \(folder)"
         }
     }
+
+    /// Copies here are compared by checksum. FTP has none, so those are only checked by size.
+    var doneWord: String { operation.isRemote ? "copied" : "verified" }
 
     var fileCount: Int { items.filter { $0.kind != .directory }.count }
     var failedCount: Int { items.filter { $0.state == .failed }.count }
@@ -137,6 +162,7 @@ enum TransferStore {
     }
 
     static func discard(_ job: TransferJob) {
+        job.items.filter { $0.state == .pending }.forEach { FTPEngine.removePartial($0, of: job) }
         try? FileManager.default.removeItem(at: jobs.appendingPathComponent("\(job.id.uuidString).json"))
     }
 
@@ -246,6 +272,10 @@ final class TransferEngine {
         var currentFraction: Double = 0
         /// What is happening to `current` ("Verifying", "Compressing"...).
         var verb = "Verifying"
+        /// Current speed, for transfers over a network.
+        var bytesPerSecond: Double?
+        /// Something the user should know while the job keeps trying.
+        var problem: String?
 
         /// Overall progress, including the part of the current file already done.
         var overallFraction: Double {

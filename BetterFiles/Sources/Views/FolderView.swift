@@ -101,13 +101,18 @@ struct FolderView: View {
                 DestinationPicker(
                     title: "\(pending.isMove ? "Move" : "Copy") \(countLabel(pending.urls.count))",
                     actionTitle: pending.isMove ? "Move Here" : "Copy Here",
-                    excluded: Set(pending.urls)
-                ) { destination, destinationRoot in
-                    transfers.start(pending.isMove ? .move : .copy, sources: pending.urls, to: destination,
-                                    sourceRoot: route.root, destinationRoot: destinationRoot,
-                                    destinationName: store.shownName(of: destination))
-                    endSelection()
-                }
+                    excluded: Set(pending.urls),
+                    onPick: { destination, destinationRoot in
+                        transfers.start(pending.isMove ? .move : .copy, sources: pending.urls, to: destination,
+                                        sourceRoot: route.root, destinationRoot: destinationRoot,
+                                        destinationName: store.shownName(of: destination))
+                        endSelection()
+                    },
+                    onPickServer: pending.isMove ? nil : { server, folder in
+                        transfers.upload(pending.urls, sourceRoot: route.root, to: server, folder: folder)
+                        endSelection()
+                    }
+                )
             }
             .alert("Rename", isPresented: isPresented($renameTarget)) {
                 TextField("Name", text: $renameText)

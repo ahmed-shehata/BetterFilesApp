@@ -1,0 +1,44 @@
+import UIKit
+
+/// Shows one alert at a time over whatever is on screen, including sheets.
+/// SwiftUI alerts are dropped silently when something else is already presented.
+@MainActor
+enum AlertPresenter {
+    /// Waits for the app to be on screen, shows the alert and returns once it's
+    /// closed: true if the user picked `action`.
+    static func show(title: String, message: String, action: String?) async -> Bool {
+        var picked = false
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        if let action {
+            alert.addAction(UIAlertAction(title: "Later", style: .cancel))
+            let main = UIAlertAction(title: action, style: .default) { _ in picked = true }
+            alert.addAction(main)
+            alert.preferredAction = main
+        } else {
+            alert.addAction(UIAlertAction(title: "OK", style: .cancel))
+        }
+        while true {
+            if let top = topController() {
+                top.present(alert, animated: true)
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        repeat {
+            try? await Task.sleep(for: .milliseconds(200))
+        } while alert.presentingViewController != nil
+        return picked
+    }
+
+    /// The front-most screen, or nil while something is opening, closing or already an alert.
+    private static func topController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        guard let window = scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first,
+              var top = window.rootViewController else { return nil }
+        while let next = top.presentedViewController { top = next }
+        guard !(top is UIAlertController), !top.isBeingPresented, !top.isBeingDismissed, top.view.window != nil else { return nil }
+        return top
+    }
+}

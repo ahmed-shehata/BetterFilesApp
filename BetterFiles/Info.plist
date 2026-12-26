@@ -24,6 +24,8 @@
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).transfer.*</string>
 	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BetterFiles connects to the FTP servers you add on your network.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

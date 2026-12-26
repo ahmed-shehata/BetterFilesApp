@@ -20,9 +20,15 @@ struct TransferBanner: View {
                         ProgressView(value: fraction(active.progress))
                         Text(detail(active.progress))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(active.progress.problem == nil ? Color.secondary : .orange)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if let speed = speed(active.progress) {
+                            Text(speed)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("transferSpeed")
+                        }
                     }
                 }
             } else if let job = transfers.lastFinished {
@@ -52,7 +58,8 @@ struct TransferBanner: View {
                         Image(systemName: "pause.circle.fill").foregroundStyle(.orange).font(.title3)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(job.title).font(.subheadline.bold()).lineLimit(1)
-                            Text("Interrupted. Nothing was lost.").font(.caption).foregroundStyle(.secondary)
+                            Text(transfers.stopReasons[job.id] == nil ? "Interrupted. Nothing was lost." : "Connection dropped. Your place is kept.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button("Resume") { transfers.resume(job) }.font(.subheadline.bold())
@@ -80,8 +87,22 @@ struct TransferBanner: View {
         p.overallFraction
     }
 
+    /// "340 MB of 1.2 GB · 12 MB/s · 1 min left", for transfers over a network.
+    private func speed(_ p: TransferEngine.Progress) -> String? {
+        guard let rate = p.bytesPerSecond, rate > 0, p.bytesTotal > 0 else { return nil }
+        let done = min(p.bytesTotal, p.bytesDone + Int64(Double(p.currentSize) * p.currentFraction))
+        var parts = ["\(Format.size(done)) of \(Format.size(p.bytesTotal))", "\(Format.size(Int64(rate)))/s"]
+        let left = Double(p.bytesTotal - done) / rate
+        if left >= 1, left < 86400 * 7,
+           let text = Duration.seconds(left).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1)) as String? {
+            parts.append("\(text) left")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     private func detail(_ p: TransferEngine.Progress) -> String {
-        p.current.isEmpty ? p.positionText : "\(p.positionText) · \(p.verb) \(p.current)"
+        if let problem = p.problem { return problem }
+        return p.current.isEmpty ? p.positionText : "\(p.positionText) · \(p.verb) \(p.current)"
     }
 
     private func summary(_ job: TransferJob) -> String {
@@ -95,8 +116,8 @@ struct TransferBanner: View {
             return files.count == 1 ? "Moved instantly within this location" : "\(files.count) items moved instantly within this location"
         }
         let done = job.doneCount == 1 ? "1 file" : "\(job.doneCount) files"
-        if job.failedCount > 0 { return "\(done) verified, \(job.failedCount) failed. Originals kept." }
-        return "\(done) verified"
+        if job.failedCount > 0 { return "\(done) \(job.doneWord), \(job.failedCount) failed. Originals kept." }
+        return "\(done) \(job.doneWord)"
     }
 }
 
@@ -110,7 +131,7 @@ struct ReceiptView: View {
             Section {
                 LabeledContent("Started", value: Format.date(job.createdAt))
                 LabeledContent("Finished", value: Format.date(job.finishedAt))
-                LabeledContent("Files", value: "\(job.doneCount) verified, \(job.failedCount) failed")
+                LabeledContent("Files", value: "\(job.doneCount) \(job.doneWord), \(job.failedCount) failed")
                 LabeledContent("Size", value: Format.size(job.totalBytes))
             }
             Section("Files") {
@@ -174,7 +195,7 @@ struct ActivityView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(job.title).lineLimit(1)
-                    Text("\(Format.date(job.finishedAt)) · \(job.doneCount) verified\(job.failedCount > 0 ? ", \(job.failedCount) failed" : "")")
+                    Text("\(Format.date(job.finishedAt)) · \(job.doneCount) \(job.doneWord)\(job.failedCount > 0 ? ", \(job.failedCount) failed" : "")")
                         .font(.caption)
                         .foregroundStyle(job.failedCount > 0 ? .orange : .secondary)
                 }
@@ -185,7 +206,7 @@ struct ActivityView: View {
                 ProgressView()
             } else if receipts?.isEmpty == true {
                 ContentUnavailableView("No Activity Yet", systemImage: "checkmark.seal",
-                                       description: Text("Copies and moves show up here with a verification receipt."))
+                                       description: Text("Copies, moves, uploads and downloads show up here with a receipt."))
             }
         }
         .navigationTitle("Activity")

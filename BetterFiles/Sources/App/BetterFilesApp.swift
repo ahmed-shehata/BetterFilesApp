@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct BetterFilesApp: App {
     @State private var locations = LocationStore()
+    @State private var servers = FTPServerStore()
     @State private var transfers = TransferCenter()
 
     #if DEBUG
@@ -17,6 +18,7 @@ struct BetterFilesApp: App {
         WindowGroup {
             RootView()
                 .environment(locations)
+                .environment(servers)
                 .environment(transfers)
                 #if DEBUG
                 .task { await SelfTest.runIfRequested(appFolder: locations.appFolder) }

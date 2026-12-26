@@ -78,6 +78,19 @@ struct FileItem: Identifiable, Hashable {
 }
 
 extension FileItem {
+    /// An item on an FTP server. The URL only identifies it; it isn't a local file.
+    init(remote entry: FTPClient.Entry, in folder: String) {
+        url = URL(fileURLWithPath: FTPClient.join(folder, entry.name), isDirectory: entry.isDirectory)
+        name = entry.name
+        isDirectory = entry.isDirectory
+        size = entry.size
+        modified = entry.modified
+        created = nil
+        contentType = entry.isDirectory ? .folder : UTType(filenameExtension: (entry.name as NSString).pathExtension)
+        isHidden = entry.name.hasPrefix(".")
+        cloud = .local
+    }
+
     static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey,
         .creationDateKey, .contentTypeKey, .isHiddenKey, .isUbiquitousItemKey,

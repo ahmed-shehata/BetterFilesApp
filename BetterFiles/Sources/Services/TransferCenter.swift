@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 import os
 
 extension Logger {
@@ -19,6 +20,11 @@ final class TransferCenter {
 
     private(set) var active: Active?
     private(set) var lastFinished: TransferJob?
+    /// Dropped connections and failed copies the user hasn't seen yet.
+    private var alerts: [TransferAlert] = []
+    private var isShowingAlerts = false
+    /// Why an interrupted job stopped, when it wasn't the user's choice.
+    private(set) var stopReasons: [UUID: String] = [:]
     private(set) var interrupted: [TransferJob] = []
     /// Bumped whenever a job changes files on disk, so open folders reload.
     private(set) var revision = 0
@@ -54,6 +60,28 @@ final class TransferCenter {
         pump()
     }
 
+    func download(_ paths: [String], from server: FTPServer, to folder: URL, destinationRoot: URL, destinationName: String?) {
+        var job = TransferJob(operation: .download, sources: paths, destinationFolder: folder.path,
+                              sourceRoot: "/", destinationRoot: destinationRoot.path)
+        job.destinationName = destinationName
+        job.serverID = server.id
+        startRemote(job)
+    }
+
+    func upload(_ sources: [URL], sourceRoot: URL, to server: FTPServer, folder: String) {
+        var job = TransferJob(operation: .upload, sources: sources.map(\.path), destinationFolder: folder,
+                              sourceRoot: sourceRoot.path, destinationRoot: "/")
+        job.destinationName = server.title
+        job.serverID = server.id
+        startRemote(job)
+    }
+
+    private func startRemote(_ job: TransferJob) {
+        TransferNotifier.requestPermission()
+        queue.append(job)
+        pump()
+    }
+
     func compress(_ sources: [URL], format: ArchiveFormat, in folder: URL, root: URL, password: String? = nil) {
         var job = TransferJob(operation: .compress, sources: sources.map(\.path), destinationFolder: folder.path,
                               sourceRoot: root.path, destinationRoot: root.path)
@@ -80,6 +108,8 @@ final class TransferCenter {
 
     func resume(_ job: TransferJob) {
         interrupted.removeAll { $0.id == job.id }
+        stopReasons[job.id] = nil
+        alerts.removeAll { $0.id == job.id }
         queue.append(job)
         pump()
     }
@@ -87,7 +117,38 @@ final class TransferCenter {
     func discard(_ job: TransferJob) {
         interrupted.removeAll { $0.id == job.id }
         passwords[job.id] = nil
+        stopReasons[job.id] = nil
         TransferStore.discard(job)
+    }
+
+    /// A folder on this server is open and its connection was lost. A copy that
+    /// dropped at the same time has its own alert, so there's no second one.
+    func serverDropped(_ server: FTPServer, reason: String) {
+        guard active?.job.serverID != server.id,
+              !interrupted.contains(where: { $0.serverID == server.id && stopReasons[$0.id] != nil }) else { return }
+        raise(TransferAlert(id: server.id, title: "Connection Dropped", message: "\(server.title) is no longer connected. \(reason)"))
+    }
+
+    private func showAlerts() {
+        guard !isShowingAlerts else { return }
+        isShowingAlerts = true
+        Task {
+            while let alert = alerts.first {
+                let resume = await AlertPresenter.show(title: alert.title, message: alert.message, action: alert.canResume ? "Resume" : nil)
+                alerts.removeAll { $0 == alert }
+                if resume, let job = interrupted.first(where: { $0.id == alert.id }) { self.resume(job) }
+            }
+            isShowingAlerts = false
+        }
+    }
+
+    /// Tells the user in the app, and with a notification if they're elsewhere.
+    private func raise(_ alert: TransferAlert) {
+        alerts.removeAll { $0.id == alert.id }
+        alerts.append(alert)
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        if UIApplication.shared.applicationState != .active { TransferNotifier.post(alert) }
+        showAlerts()
     }
 
     func cancel() {
@@ -110,9 +171,13 @@ final class TransferCenter {
             let report: (TransferEngine.Progress) -> Void = { progress in
                 Task { @MainActor [weak self] in self?.update(progress) }
             }
-            let runner: JobRunner = job.operation.isArchive
-                ? ArchiveEngine(job: job, password: password, onProgress: report)
-                : TransferEngine(job: job, onProgress: report)
+            let runner: JobRunner = if job.operation.isArchive {
+                ArchiveEngine(job: job, password: password, onProgress: report)
+            } else if job.operation.isRemote {
+                FTPEngine(job: job, onProgress: report)
+            } else {
+                TransferEngine(job: job, onProgress: report)
+            }
             do {
                 return try await withTaskCancellationHandler {
                     try runner.run()
@@ -122,6 +187,11 @@ final class TransferCenter {
             } catch is CancellationError {
                 // Cancelled or out of time: keep the journal for resuming.
                 try? TransferStore.save(runner.job)
+                return nil
+            } catch let dropped as ConnectionDropped {
+                // Kept for resuming too, but the user needs to hear about it.
+                try? TransferStore.save(runner.job)
+                await self?.connectionDropped(job, reason: dropped.reason)
                 return nil
             } catch {
                 // Couldn't even plan the job (e.g. a folder into itself): report it.
@@ -144,6 +214,7 @@ final class TransferCenter {
         if result != nil { passwords[job.id] = nil }
         if let result {
             lastFinished = result
+            if result.failedCount > 0 { raise(.failed(result)) }
             if result.failedCount == 0 {
                 // Successes clear themselves; failures stay until dismissed.
                 Task {
@@ -161,10 +232,15 @@ final class TransferCenter {
         pump()
     }
 
+    private func connectionDropped(_ job: TransferJob, reason: String) {
+        stopReasons[job.id] = reason
+        raise(.dropped(job, reason: reason))
+    }
+
     private func update(_ progress: TransferEngine.Progress) {
         active?.progress = progress
         if #available(iOS 26.0, *), let continued = continued as? ContinuedTransfer {
-            let subtitle = progress.current.isEmpty ? progress.positionText : "\(progress.positionText) · \(progress.verb) \(progress.current)"
+            let subtitle = progress.problem ?? (progress.current.isEmpty ? progress.positionText : "\(progress.positionText) · \(progress.verb) \(progress.current)")
             continued.update(fraction: progress.overallFraction, subtitle: subtitle)
         }
     }
@@ -198,6 +274,10 @@ final class TransferCenter {
     /// Keep the job's place instead of failing it.
     private func backgroundTimeEnded() {
         Logger.transfers.notice("Background time ended; job pauses with the app and continues when it's reopened")
+        // A server closes the connection while the app is suspended, so say it's waiting.
+        if let job = active?.job, job.operation.isRemote, UIApplication.shared.applicationState != .active {
+            TransferNotifier.post(.paused(job))
+        }
         continued = nil
         if backgroundTask != .invalid {
             UIApplication.shared.endBackgroundTask(backgroundTask)
@@ -222,8 +302,8 @@ final class TransferCenter {
             let summary: String
             if let result {
                 summary = result.failedCount == 0
-                    ? (result.operation.isArchive ? "Done · checked" : "Done · \(result.doneCount) verified")
-                    : "\(result.doneCount) verified, \(result.failedCount) failed"
+                    ? (result.operation.isArchive ? "Done · checked" : "Done · \(result.doneCount) \(result.doneWord)")
+                    : "\(result.doneCount) \(result.doneWord), \(result.failedCount) failed"
             } else {
                 summary = "Stopped · open BetterFiles to resume"
             }
@@ -242,5 +322,49 @@ extension TransferEngine.Progress {
     var positionText: String {
         let position = current.isEmpty ? filesDone : min(filesDone + 1, max(filesTotal, 1))
         return "\(position) of \(filesTotal)"
+    }
+}
+
+/// Something went wrong with a transfer and the user should know.
+struct TransferAlert: Identifiable, Equatable {
+    /// The job's ID.
+    let id: UUID
+    let title: String
+    let message: String
+    var canResume = false
+
+    static func dropped(_ job: TransferJob, reason: String) -> TransferAlert {
+        TransferAlert(id: job.id, title: "Connection Dropped",
+                      message: "\(job.title) has stopped. \(reason)\n\nYour place is kept, so you can resume.", canResume: true)
+    }
+
+    static func failed(_ job: TransferJob) -> TransferAlert {
+        let failed = job.items.filter { $0.state == .failed }
+        let path = failed.first.map { $0.destination.isEmpty ? $0.source : $0.destination } ?? ""
+        let reason = failed.first?.note ?? "Something went wrong."
+        let what = failed.count == 1
+            ? "“\((path as NSString).lastPathComponent)” failed: \(reason)"
+            : "\(failed.count) items failed. The first was “\((path as NSString).lastPathComponent)”: \(reason)"
+        return TransferAlert(id: job.id, title: "\(job.operation.noun) Failed", message: what)
+    }
+
+    static func paused(_ job: TransferJob) -> TransferAlert {
+        TransferAlert(id: job.id, title: "Transfer Paused",
+                      message: "\(job.title) is waiting. Open BetterFiles to continue.")
+    }
+}
+
+/// Local notifications for problems while the app isn't on screen.
+enum TransferNotifier {
+    static func requestPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    static func post(_ alert: TransferAlert) {
+        let content = UNMutableNotificationContent()
+        content.title = alert.title
+        content.body = alert.message
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: alert.id.uuidString, content: content, trigger: nil))
     }
 }

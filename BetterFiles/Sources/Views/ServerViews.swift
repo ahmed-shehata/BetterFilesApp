@@ -1,0 +1,691 @@
+import SwiftUI
+
+/// A folder on a saved server. An empty path means wherever the server starts.
+struct RemoteRoute: Hashable {
+    let server: FTPServer
+    let path: String
+    let title: String
+}
+
+/// Adds or edits a saved FTP server, and checks it works before saving.
+struct ServerForm: View {
+    enum Target: Identifiable {
+        case add
+        case edit(FTPServer)
+        var id: String {
+            if case .edit(let server) = self { return server.id.uuidString }
+            return "add"
+        }
+    }
+
+    let target: Target
+    let onSaved: (FTPServer) -> Void
+
+    @Environment(FTPServerStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var address = ""
+    @State private var port = "21"
+    @State private var user = ""
+    @State private var password = ""
+    @State private var startPath = ""
+    @State private var isChecking = false
+    @State private var problem: String?
+    @State private var canSaveAnyway = false
+    @State private var check: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    field("Address", text: $address, prompt: "192.168.1.20 or ftp.example.com", id: "serverAddress")
+                        .keyboardType(.URL)
+                    field("Port", text: $port, prompt: "21", id: "serverPort")
+                        .keyboardType(.numberPad)
+                    field("Name", text: $name, prompt: "Optional", id: "serverName", isPlainText: true)
+                }
+                Section {
+                    field("User", text: $user, prompt: "Guest", id: "serverUser")
+                    LabeledContent("Password") {
+                        SecureField("Password", text: $password, prompt: Text("Optional"))
+                            .multilineTextAlignment(.trailing)
+                            .accessibilityIdentifier("serverPassword")
+                    }
+                } footer: {
+                    Text("Leave both empty to connect as a guest. The password is kept in the Keychain on this device.")
+                }
+                Section {
+                    field("Start Folder", text: $startPath, prompt: "Optional, e.g. /games", id: "serverPath")
+                } footer: {
+                    Text("FTP isn't encrypted: anyone on the same network could see the password and files. Best kept to your own network.")
+                }
+                if let problem {
+                    Section {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("serverProblem")
+                        if canSaveAnyway {
+                            Button("Save Anyway") { save() }
+                        }
+                    }
+                }
+            }
+            .disabled(isChecking)
+            .navigationTitle(isEditing ? "Edit Server" : "Add FTP Server")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        check?.cancel()
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if isChecking {
+                        ProgressView()
+                    } else {
+                        Button(isEditing ? "Save" : "Connect") { connect() }
+                            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .accessibilityIdentifier("connectServer")
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(isChecking)
+        .onAppear(perform: fill)
+    }
+
+    private var isEditing: Bool {
+        if case .edit = target { return true }
+        return false
+    }
+
+    private func field(_ title: String, text: Binding<String>, prompt: String, id: String, isPlainText: Bool = false) -> some View {
+        LabeledContent(title) {
+            TextField(title, text: text, prompt: Text(prompt))
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(isPlainText ? .words : .never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier(id)
+        }
+    }
+
+    private func fill() {
+        guard case .edit(let server) = target, address.isEmpty else { return }
+        name = server.name
+        address = server.host
+        port = String(server.port)
+        user = server.user
+        password = FTPServerStore.Passwords.get(server.id)
+        startPath = server.startPath
+    }
+
+    /// The form as a server, or nil with `problem` set.
+    private func entered() -> FTPServer? {
+        guard let parsed = FTPServer.parse(address) else {
+            problem = "That address doesn't look right. Use something like 192.168.1.20 or ftp.example.com."
+            return nil
+        }
+        // A pasted ftp:// link can carry the other details too.
+        if let value = parsed.port { port = String(value) }
+        if let value = parsed.user { user = value }
+        if let value = parsed.password { password = value }
+        if let value = parsed.path { startPath = value }
+        address = parsed.host
+        guard let number = UInt16(port.trimmingCharacters(in: .whitespaces)), number > 0 else {
+            problem = "The port must be a number from 1 to 65535. Most servers use 21."
+            return nil
+        }
+        var server = FTPServer(name: name.trimmingCharacters(in: .whitespaces), host: parsed.host, port: number,
+                               user: user.trimmingCharacters(in: .whitespaces),
+                               startPath: startPath.trimmingCharacters(in: .whitespaces))
+        if !server.startPath.isEmpty, !server.startPath.hasPrefix("/") { server.startPath = "/" + server.startPath }
+        while server.startPath.count > 1, server.startPath.hasSuffix("/") { server.startPath.removeLast() }
+        if case .edit(let old) = target { server.id = old.id }
+        return server
+    }
+
+    private func connect() {
+        problem = nil
+        canSaveAnyway = false
+        guard let server = entered() else { return }
+        isChecking = true
+        let client = server.client(password: password)
+        let session = FTPSession(client)
+        check = Task {
+            do {
+                try await withTaskCancellationHandler {
+                    try await session.run { client in
+                        _ = try client.list(server.startPath.isEmpty ? client.homePath : server.startPath)
+                    }
+                } onCancel: {
+                    session.close()
+                }
+                session.close()
+                if !Task.isCancelled { save() }
+            } catch {
+                guard !Task.isCancelled else { return }
+                problem = error.localizedDescription
+                canSaveAnyway = true
+            }
+            isChecking = false
+        }
+    }
+
+    private func save() {
+        guard let server = entered() else { return }
+        do {
+            try store.save(server, password: password)
+            dismiss()
+            onSaved(server)
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+/// Browses a folder on an FTP server.
+struct RemoteFolderView: View {
+    let route: RemoteRoute
+    var onEdit: (() -> Void)?
+
+    @Environment(FTPServerStore.self) private var servers
+    @Environment(LocationStore.self) private var locations
+    @Environment(TransferCenter.self) private var transfers
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("remote.sortKey") private var sortKey = SortKey.name
+    @AppStorage("remote.sortAscending") private var ascending = true
+    @AppStorage("remote.showHidden") private var showHidden = false
+
+    /// The folder's real path, once the server has told us where it starts.
+    @State private var path: String?
+    @State private var items: [FileItem]?
+    @State private var loadError: String?
+    /// The connection dropped while this folder was open.
+    @State private var dropped: String?
+    @State private var isWorking = false
+    @State private var query = ""
+    @State private var editMode = EditMode.inactive
+    @State private var selection = Set<URL>()
+    @State private var pendingDownload: PendingDownload?
+    @State private var isPickingUploads = false
+    @State private var renameTarget: FileItem?
+    @State private var isNamingFolder = false
+    @State private var nameText = ""
+    @State private var deleteTargets: [FileItem]?
+    @State private var errorMessage: String?
+
+    private struct PendingDownload: Identifiable {
+        let id = UUID()
+        let items: [FileItem]
+    }
+
+    private var shown: [FileItem] {
+        let visible = (items ?? []).filter {
+            (showHidden || !$0.isHidden) && (query.isEmpty || $0.name.localizedStandardContains(query))
+        }
+        return FileSorter.sorted(visible, by: sortKey, ascending: ascending, foldersFirst: true)
+    }
+
+    private var chosen: [FileItem] { shown.filter { selection.contains($0.url) } }
+
+    var body: some View {
+        list
+            .navigationTitle(route.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Filter this folder")
+            .environment(\.editMode, $editMode)
+            .toolbar { toolbar }
+            .task(id: transfers.revision) { await load() }
+            .task(id: scenePhase) { await watchConnection() }
+            .sheet(item: $pendingDownload) { pending in
+                DestinationPicker(title: "Copy \(countLabel(pending.items.count))", actionTitle: "Copy Here", excluded: [],
+                                  onPick: { folder, root in
+                                      transfers.download(pending.items.map(remotePath), from: route.server, to: folder,
+                                                         destinationRoot: root, destinationName: locations.shownName(of: folder))
+                                      endSelection()
+                                  })
+            }
+            .sheet(isPresented: $isPickingUploads) {
+                UploadPicker { urls, root in
+                    if let path { transfers.upload(urls, sourceRoot: root, to: route.server, folder: path) }
+                }
+            }
+            .alert("Rename", isPresented: isPresented($renameTarget)) {
+                nameField
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") { rename() }
+            }
+            .alert("New Folder", isPresented: $isNamingFolder) {
+                nameField
+                Button("Cancel", role: .cancel) {}
+                Button("Create") { createFolder() }
+            }
+            .alert("Delete \(countLabel(deleteTargets?.count ?? 0))?", isPresented: isPresented($deleteTargets), presenting: deleteTargets) { targets in
+                Button("Delete", role: .destructive) { delete(targets) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This deletes from the server right away and can't be undone.")
+            }
+            .alert("Something Went Wrong", isPresented: isPresented($errorMessage)) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
+    }
+
+    private var nameField: some View {
+        TextField("Name", text: $nameText)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+    }
+
+    private var list: some View {
+        List(selection: $selection) {
+            if dropped != nil {
+                HStack {
+                    Label("Disconnected", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+                    Spacer()
+                    Button("Reconnect") { Task { await load() } }
+                }
+                .selectionDisabled()
+            }
+            ForEach(shown) { item in
+                row(item).tag(item.url)
+            }
+        }
+        .listStyle(.plain)
+        .refreshable { await load() }
+        .overlay {
+            if let loadError, items == nil {
+                ContentUnavailableView {
+                    Label("Couldn't Connect", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(loadError)
+                } actions: {
+                    Button("Try Again") { Task { await load() } }.buttonStyle(.borderedProminent)
+                    if let onEdit { Button("Edit Server", action: onEdit) }
+                }
+            } else if items == nil {
+                ProgressView("Connecting to \(route.server.title)…")
+            } else if shown.isEmpty, !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else if shown.isEmpty {
+                ContentUnavailableView("Empty Folder", systemImage: "folder")
+            } else if isWorking {
+                ProgressView().controlSize(.large)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ item: FileItem) -> some View {
+        Group {
+            if item.isDirectory {
+                NavigationLink(value: RemoteRoute(server: route.server, path: remotePath(item), title: item.name)) {
+                    RemoteRow(item: item)
+                }
+            } else if editMode.isEditing {
+                RemoteRow(item: item)
+            } else {
+                Button { pendingDownload = PendingDownload(items: [item]) } label: { RemoteRow(item: item) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Copies this file to a folder you choose")
+            }
+        }
+        .contextMenu {
+            Button("Copy To…", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }
+            Button("Rename", systemImage: "pencil") {
+                nameText = item.name
+                renameTarget = item
+            }
+            Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item] }
+        }
+        .swipeActions {
+            Button("Delete", systemImage: "trash") { deleteTargets = [item] }.tint(.red)
+            Button("Copy", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }.tint(.blue)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if editMode.isEditing {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Done") { endSelection() }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Select All") { selection = Set(shown.map(\.url)) }
+            }
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button("Copy To…") { pendingDownload = PendingDownload(items: chosen) }
+                    .disabled(chosen.isEmpty)
+                Spacer()
+                Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = chosen }
+                    .disabled(chosen.isEmpty)
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Upload", systemImage: "arrow.up.doc") { isPickingUploads = true }
+                    .disabled(items == nil)
+                    .accessibilityIdentifier("uploadFiles")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("More", systemImage: "ellipsis.circle") {
+                    Button("Select", systemImage: "checkmark.circle") { editMode = .active }
+                    Button("New Folder", systemImage: "folder.badge.plus") {
+                        nameText = ""
+                        isNamingFolder = true
+                    }
+                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
+                    Divider()
+                    Picker("Sort By", selection: $sortKey) {
+                        ForEach(SortKey.allCases) { Text($0.title).tag($0) }
+                    }
+                    Toggle("Ascending", isOn: $ascending)
+                    Toggle("Show Hidden Files", isOn: $showHidden)
+                    if let onEdit {
+                        Divider()
+                        Button("Edit Server", systemImage: "pencil", action: onEdit)
+                    }
+                }
+                .disabled(items == nil)
+                .accessibilityIdentifier("remoteMenu")
+            }
+        }
+    }
+
+    // MARK: - Work
+
+    private func remotePath(_ item: FileItem) -> String { FTPClient.join(path ?? "/", item.name) }
+
+    private func countLabel(_ count: Int) -> String { count == 1 ? "1 item" : "\(count) items" }
+
+    private func endSelection() {
+        editMode = .inactive
+        selection = []
+    }
+
+    private func load() async {
+        loadError = nil
+        let wanted = route.path
+        do {
+            let (folder, entries) = try await servers.session(for: route.server).run { client in
+                let folder = wanted.isEmpty ? client.homePath : wanted
+                return (folder, try client.list(folder))
+            }
+            path = folder
+            items = entries.map { FileItem(remote: $0, in: folder) }
+            dropped = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            handle(error)
+        }
+    }
+
+    /// Checks the connection now and then while this folder is on screen, so a
+    /// drop shows up before the next tap. Also keeps the server from hanging up.
+    private func watchConnection() async {
+        while scenePhase == .active, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled else { return }
+            guard items != nil, dropped == nil, !isWorking else { continue }
+            do {
+                try await servers.session(for: route.server).run { _ in }
+            } catch {
+                guard !Task.isCancelled else { return }
+                handle(error)
+            }
+        }
+    }
+
+    private func handle(_ error: Error) {
+        let isLoss = (error as? FTPError)?.isConnectionLoss == true
+        if items == nil {
+            loadError = error.localizedDescription
+        } else if isLoss {
+            dropped = error.localizedDescription
+            transfers.serverDropped(route.server, reason: error.localizedDescription)
+        } else {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func perform(_ body: @escaping @Sendable (FTPClient) throws -> Void) {
+        isWorking = true
+        Task {
+            do {
+                try await servers.session(for: route.server).run(body)
+                await load()
+            } catch {
+                handle(error)
+                // Part of it may have worked, so show what's really there.
+                if (error as? FTPError)?.isConnectionLoss != true { await load() }
+            }
+            isWorking = false
+        }
+    }
+
+    /// The typed name, or nil (with a message) if it can't be used.
+    private func validName() -> String? {
+        do {
+            let name = try FileService.validated(nameText)
+            if (items ?? []).contains(where: { $0.name == name }) {
+                errorMessage = "“\(name)” already exists in this folder."
+                return nil
+            }
+            return name
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func rename() {
+        guard let item = renameTarget, nameText != item.name, let name = validName() else { return }
+        let old = remotePath(item)
+        let new = FTPClient.join(path ?? "/", name)
+        perform { try $0.rename(old, to: new) }
+    }
+
+    private func createFolder() {
+        guard let name = validName() else { return }
+        let target = FTPClient.join(path ?? "/", name)
+        perform { try $0.makeFolder(target) }
+    }
+
+    private func delete(_ targets: [FileItem]) {
+        let folder = path ?? "/"
+        let paths = targets.map(remotePath)
+        endSelection()
+        perform { client in
+            // Ask again what each one is: a link must be removed, not emptied.
+            let entries = try client.list(folder, findLinks: true)
+            for path in paths {
+                guard let entry = entries.first(where: { $0.name == FTPClient.name(path) }) else { continue }
+                try client.deleteTree(path, entry: entry)
+            }
+        }
+    }
+}
+
+private struct RemoteRow: View {
+    let item: FileItem
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: item.symbol)
+                .font(.title2)
+                .foregroundStyle(item.tint)
+                .frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).lineLimit(2).truncationMode(.middle)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var detail: String {
+        var parts: [String] = []
+        if !item.isDirectory { parts.append(Format.size(item.size)) }
+        if item.modified != nil { parts.append(Format.relative(item.modified)) }
+        return parts.isEmpty ? "Folder" : parts.joined(separator: " · ")
+    }
+}
+
+/// Picks a folder on a server to copy into.
+struct RemoteDestinationView: View {
+    let route: RemoteRoute
+    let actionTitle: String
+    let onPick: (String) -> Void
+
+    @Environment(FTPServerStore.self) private var servers
+    @State private var path: String?
+    @State private var folders: [String] = []
+    @State private var problem: String?
+
+    var body: some View {
+        List(folders, id: \.self) { name in
+            NavigationLink(value: RemoteRoute(server: route.server, path: FTPClient.join(path ?? "/", name), title: name)) {
+                Label(name, systemImage: "folder.fill")
+            }
+        }
+        .overlay {
+            if let problem {
+                ContentUnavailableView {
+                    Label("Couldn't Connect", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(problem)
+                } actions: {
+                    Button("Try Again") { Task { await load() } }
+                }
+            } else if path == nil {
+                ProgressView("Connecting to \(route.server.title)…")
+            } else if folders.isEmpty {
+                ContentUnavailableView("No Subfolders", systemImage: "folder")
+            }
+        }
+        .navigationTitle(route.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .bottomBar) {
+                Button(actionTitle) { if let path { onPick(path) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(path == nil)
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        problem = nil
+        let wanted = route.path
+        do {
+            let (folder, names) = try await servers.session(for: route.server).run { client in
+                let folder = wanted.isEmpty ? client.homePath : wanted
+                return (folder, try client.list(folder).filter { $0.isDirectory && !$0.name.hasPrefix(".") }.map(\.name))
+            }
+            folders = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            path = folder
+        } catch {
+            if !Task.isCancelled { problem = error.localizedDescription }
+        }
+    }
+}
+
+/// Picks files and folders from the saved locations to send to a server.
+struct UploadPicker: View {
+    let onPick: ([URL], URL) -> Void
+
+    @Environment(LocationStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(store.locations) { location in
+                    if let url = store.url(for: location) {
+                        NavigationLink(value: FolderRoute(url: url, title: location.name, root: url)) {
+                            Label(location.name, systemImage: StorageKind(url: url).symbol)
+                        }
+                    }
+                }
+                NavigationLink(value: FolderRoute(url: store.appFolder, title: "BetterFiles", root: store.appFolder)) {
+                    Label("BetterFiles", systemImage: StorageKind.appFolder.symbol)
+                }
+            }
+            .navigationTitle("Upload")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: FolderRoute.self) { route in
+                UploadFolderView(route: route) { urls in
+                    dismiss()
+                    onPick(urls, route.root)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct UploadFolderView: View {
+    let route: FolderRoute
+    let onPick: ([URL]) -> Void
+
+    @State private var items: [FileItem]?
+    @State private var chosen = Set<URL>()
+
+    var body: some View {
+        List(items ?? []) { item in
+            HStack {
+                Button { toggle(item.url) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: chosen.contains(item.url) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(chosen.contains(item.url) ? Color.accentColor : .secondary)
+                            .font(.title3)
+                        RemoteRow(item: item)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chosen.contains(item.url) ? .isSelected : [])
+                if item.isDirectory {
+                    NavigationLink(value: FolderRoute(url: item.url, title: item.name, root: route.root)) { EmptyView() }
+                        .frame(width: 44)
+                        .accessibilityLabel("Open \(item.name)")
+                }
+            }
+        }
+        .overlay {
+            if items == nil {
+                ProgressView()
+            } else if items?.isEmpty == true {
+                ContentUnavailableView("Empty Folder", systemImage: "folder")
+            }
+        }
+        .navigationTitle(route.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .bottomBar) {
+                Button(chosen.isEmpty ? "Upload" : "Upload \(chosen.count)") {
+                    onPick((items ?? []).map(\.url).filter(chosen.contains))
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(chosen.isEmpty)
+                .accessibilityIdentifier("confirmUpload")
+            }
+        }
+        .task {
+            let folder = route.url
+            let found = await Task.detached(priority: .userInitiated) { (try? FileService.list(folder)) ?? [] }.value
+            items = FileSorter.sorted(found.filter { !$0.isHidden }, by: .name, ascending: true, foldersFirst: true)
+        }
+    }
+
+    private func toggle(_ url: URL) {
+        if chosen.remove(url) == nil { chosen.insert(url) }
+    }
+}

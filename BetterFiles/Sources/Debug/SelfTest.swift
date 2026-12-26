@@ -64,6 +64,7 @@ enum SelfTest {
             ("folder into itself is refused", intoItself),
             ("keeps modification date", keepsDates),
             ("200 MB move with flat memory", largeFileMemory),
+            ("FTP listings and addresses", ftpParsing),
             ("zip round trip", { try archiveRoundTrip(.zip) }),
             ("7z round trip", { try archiveRoundTrip(.sevenZip) }),
             ("several items extract into a folder", severalItems),
@@ -639,6 +640,24 @@ enum SelfTest {
         let growth = Int64(peak) - Int64(baseline)
         try expect(growth < 120 << 20, "memory grew \(Format.size(growth))")
         return "peak growth \(Format.size(max(0, growth)))"
+    }
+
+    private static func ftpParsing() throws -> String {
+        let unix = FTPListing.line("-rw-r--r--   1 user group  4096 Jan  5  2024 a b.txt")
+        try expect(unix?.name == "a b.txt" && unix?.size == 4096 && unix?.modified != nil, "unix file")
+        let folder = FTPListing.line("drwxrwxrwx 1 0 0 0 Dec 26 10:01 games")
+        try expect(folder?.isDirectory == true && folder?.name == "games", "unix folder")
+        let link = FTPListing.line("lrwxrwxrwx 1 a b 7 Dec 26 10:01 l -> /x/y")
+        try expect(link?.isLink == true && link?.name == "l", "link")
+        let windows = FTPListing.line("12-26-26  03:04PM       <DIR>          My Dir")
+        try expect(windows?.isDirectory == true && windows?.name == "My Dir", "windows folder")
+        let machine = FTPListing.machineLine("type=file;size=12;modify=20261226190000; x y")
+        try expect(machine?.name == "x y" && machine?.size == 12 && machine?.modified != nil, "machine listing")
+        try expect(FTPListing.passivePort("Entering Passive Mode (10,0,0,2,200,13)") == 51213, "passive port")
+        let address = FTPServer.parse("ftp://me:s%40c@10.0.0.2:2121/g")
+        try expect(address?.host == "10.0.0.2" && address?.port == 2121 && address?.password == "s@c", "address")
+        try expect(FTPEngine.freeName("A.zip", isDirectory: false, taken: ["a.zip", "a 2.zip"]) == "A 3.zip", "free name")
+        return "ok"
     }
 
     /// Samples the app's memory footprint on its own thread.
