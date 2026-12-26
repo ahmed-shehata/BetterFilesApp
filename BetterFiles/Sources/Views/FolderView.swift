@@ -73,6 +73,12 @@ struct FolderView: View {
         return FileSorter.sorted(filtered, by: sortKey, ascending: ascending, foldersFirst: foldersFirst && !isSearching)
     }
 
+    /// What "Show" is pointing out in this folder.
+    private var revealed: [URL] {
+        guard let reveal = transfers.revealing, reveal.isIn(route.url) else { return [] }
+        return visibleItems.filter { reveal.names.contains($0.name) }.map(\.url)
+    }
+
     /// Documents swipe through each other in Quick Look; photos and videos use the gallery.
     private var previewURLs: [URL] {
         visibleItems.filter { !$0.isDirectory && !$0.isMedia && $0.isAvailableLocally }.map(\.url)
@@ -216,14 +222,16 @@ struct FolderView: View {
             } else {
                 ContentUnavailableView("Empty Folder", systemImage: "folder", description: Text("Nothing here yet."))
             }
-        } else if viewMode == .grid, !isEditing {
-            grid
         } else {
-            list
+            let revealed = revealed
+            Group {
+                if viewMode == .grid, !isEditing { grid(Set(revealed)) } else { list(Set(revealed)) }
+            }
+            .modifier(RevealItems(urls: revealed))
         }
     }
 
-    private var list: some View {
+    private func list(_ revealed: Set<URL>) -> some View {
         List(selection: $selection) {
             if model.isSearching {
                 HStack {
@@ -240,6 +248,7 @@ struct FolderView: View {
                 listRow(item)
                     .tag(item.url)
                     .selectionDisabled(isEditing && item.isAppFolder)
+                    .listRowBackground(revealed.contains(item.url) ? Color.accentColor.opacity(0.18) : nil)
                     .contextMenu { menu(for: item) }
                     .swipeActions(edge: .trailing) {
                         if item.isAppFolder {
@@ -279,7 +288,7 @@ struct FolderView: View {
         }
     }
 
-    private var grid: some View {
+    private func grid(_ revealed: Set<URL>) -> some View {
         ScrollView {
             if let onAddAppFolders, !isSearching {
                 AppFoldersHint(onAdd: onAddAppFolders)
@@ -297,6 +306,7 @@ struct FolderView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .background(revealed.contains(item.url) ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 12))
                     .contextMenu { menu(for: item) }
                 }
             }

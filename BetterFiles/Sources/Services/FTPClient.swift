@@ -276,6 +276,21 @@ final class FTPClient: @unchecked Sendable {
         try finishTransfer()
     }
 
+    /// Reads up to `limit` bytes from the start of a file into memory. Stops early,
+    /// returning nil, once `isWanted` rejects what has arrived so far.
+    func readStart(of path: String, limit: Int, isWanted: (Data) -> Bool) throws -> (data: Data, isWhole: Bool)? {
+        struct Enough: Error {}
+        var result = Data()
+        do {
+            try download(path, from: 0, start: { _ in }) { chunk in
+                result.append(contentsOf: chunk)
+                if result.count > limit || !isWanted(result) { throw Enough() }
+            }
+        } catch is Enough {}
+        guard isWanted(result) else { return nil }
+        return (Data(result.prefix(limit)), result.count <= limit)
+    }
+
     /// Uploads whatever `next` provides until it returns 0.
     func upload(_ path: String, from offset: Int64, start: (Int64) throws -> Void,
                 next: (UnsafeMutableRawBufferPointer) throws -> Int, sent: (Int) -> Void) throws {

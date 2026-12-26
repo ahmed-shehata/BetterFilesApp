@@ -209,7 +209,10 @@ struct RemoteFolderView: View {
     @State private var selection = Set<URL>()
     @State private var pendingDownload: PendingDownload?
     @State private var isPickingUploads = false
-    @State private var sharing: RemoteShare?
+    @State private var sharing: TemporaryDownload?
+    @State private var previewing: FileItem?
+    /// Chosen in the preview, done once it has closed.
+    @State private var afterPreview: (() -> Void)?
     @State private var renameTarget: FileItem?
     @State private var isNamingFolder = false
     @State private var nameText = ""
@@ -226,6 +229,12 @@ struct RemoteFolderView: View {
             (showHidden || !$0.isHidden) && (query.isEmpty || $0.name.localizedStandardContains(query))
         }
         return FileSorter.sorted(visible, by: sortKey, ascending: ascending, foldersFirst: true)
+    }
+
+    /// What "Show" is pointing out in this folder.
+    private var revealed: [URL] {
+        guard let reveal = transfers.revealing, reveal.serverID == route.server.id, reveal.folder == path else { return [] }
+        return shown.filter { reveal.names.contains($0.name) }.map(\.url)
     }
 
     private var chosen: [FileItem] { shown.filter { selection.contains($0.url) } }
@@ -253,6 +262,14 @@ struct RemoteFolderView: View {
                 }
             }
             .sheet(item: $sharing) { RemoteShareView(share: $0) }
+            .sheet(item: $previewing, onDismiss: {
+                afterPreview?()
+                afterPreview = nil
+            }) { item in
+                RemotePreviewView(item: item, path: remotePath(item), server: route.server,
+                                  onShare: { afterPreview = { share([item]) } },
+                                  onCopy: { afterPreview = { pendingDownload = PendingDownload(items: [item]) } })
+            }
             .alert("Rename", isPresented: isPresented($renameTarget)) {
                 nameField
                 Button("Cancel", role: .cancel) {}
@@ -283,7 +300,8 @@ struct RemoteFolderView: View {
     }
 
     private var list: some View {
-        List(selection: $selection) {
+        let revealed = revealed
+        return List(selection: $selection) {
             if dropped != nil {
                 HStack {
                     Label("Disconnected", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
@@ -294,8 +312,10 @@ struct RemoteFolderView: View {
             }
             ForEach(shown) { item in
                 row(item).tag(item.url)
+                    .listRowBackground(revealed.contains(item.url) ? Color.accentColor.opacity(0.18) : nil)
             }
         }
+        .modifier(RevealItems(urls: revealed))
         .listStyle(.plain)
         .refreshable { await load() }
         .overlay {
@@ -330,15 +350,16 @@ struct RemoteFolderView: View {
             } else if editMode.isEditing {
                 RemoteRow(item: item)
             } else {
-                Button { pendingDownload = PendingDownload(items: [item]) } label: { RemoteRow(item: item) }
+                Button { previewing = item } label: { RemoteRow(item: item) }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Copies this file to a folder you choose")
+                    .accessibilityHint("Shows a preview")
             }
         }
         .contextMenu {
             if item.isDirectory {
                 favoriteButton(remotePath(item))
             } else {
+                Button("Preview", systemImage: "eye") { previewing = item }
                 Button("Share…", systemImage: "square.and.arrow.up") { share([item]) }
             }
             Button("Copy To…", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }
@@ -416,7 +437,7 @@ struct RemoteFolderView: View {
     // MARK: - Work
 
     private func share(_ items: [FileItem]) {
-        sharing = RemoteShare(paths: items.map(remotePath), server: route.server)
+        sharing = TemporaryDownload(paths: items.map(remotePath), server: route.server)
         endSelection()
     }
 
@@ -438,6 +459,7 @@ struct RemoteFolderView: View {
                 return (folder, try client.list(folder))
             }
             path = folder
+            if wanted.isEmpty { servers.homeFolders[route.server.id] = folder }
             items = entries.map { FileItem(remote: $0, in: folder) }
             dropped = nil
             await fillInSizes()
@@ -641,6 +663,7 @@ struct RemoteDestinationView: View {
                 let folder = wanted.isEmpty ? client.homePath : wanted
                 return (folder, try client.list(folder).filter { $0.isDirectory && !$0.name.hasPrefix(".") }.map(\.name))
             }
+            if wanted.isEmpty { servers.homeFolders[route.server.id] = folder }
             folders = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             path = folder
         } catch {

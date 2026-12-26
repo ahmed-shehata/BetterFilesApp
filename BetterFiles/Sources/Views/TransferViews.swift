@@ -3,6 +3,8 @@ import SwiftUI
 /// Bottom banner showing the running transfer, its result, or interrupted jobs.
 struct TransferBanner: View {
     @Environment(TransferCenter.self) private var transfers
+    /// Whether the folder a job ended in can still be opened.
+    let canShow: (TransferJob) -> Bool
     @State private var receipt: TransferJob?
 
     var body: some View {
@@ -38,10 +40,16 @@ struct TransferBanner: View {
                             .foregroundStyle(job.failedCount == 0 ? .green : .orange)
                             .font(.title3)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(job.title).font(.subheadline.bold()).lineLimit(1)
+                            Text(job.title).font(.subheadline.bold()).lineLimit(2)
                             Text(summary(job)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if job.items.contains(where: { $0.state == .done }), canShow(job) {
+                            Button("Show") { transfers.show(job) }
+                                .font(.subheadline.bold())
+                                .accessibilityHint("Opens the folder")
+                                .accessibilityIdentifier("showResult")
+                        }
                         Button("Details") { receipt = job }.font(.subheadline)
                         Button { transfers.dismissLastFinished() } label: {
                             Image(systemName: "xmark").font(.caption.bold())
@@ -102,6 +110,11 @@ struct TransferBanner: View {
         if job.sharedBatch != nil, job.failedCount == 0 { return files.count == 1 ? "1 file saved" : "\(files.count) files saved" }
         if job.failedCount == 0, !files.isEmpty, files.allSatisfy({ $0.kind == .rename }) {
             return files.count == 1 ? "Moved instantly within this location" : "\(files.count) items moved instantly within this location"
+        }
+        // Only empty folders.
+        if files.isEmpty, job.failedCount == 0 {
+            let action = job.isMove ? "moved" : "copied"
+            return job.sources.count == 1 ? "Folder \(action)" : "\(job.sources.count) folders \(action)"
         }
         let done = job.doneCount == 1 ? "1 file" : "\(job.doneCount) files"
         if job.failedCount > 0 { return "\(done) \(job.doneWord), \(job.failedCount) failed. Originals kept." }

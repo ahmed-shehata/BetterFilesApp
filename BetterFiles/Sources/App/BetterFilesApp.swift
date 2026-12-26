@@ -7,7 +7,7 @@ struct BetterFilesApp: App {
     @State private var transfers = TransferCenter()
 
     init() {
-        RemoteShare.removeLeftovers()
+        TemporaryDownload.removeLeftovers()
         #if DEBUG
         // Read debug launch flags now: UI test runners relaunch without them.
         _ = FileHasher.debugChunkDelay

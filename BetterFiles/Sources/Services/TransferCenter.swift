@@ -26,6 +26,8 @@ final class TransferCenter {
     /// Why an interrupted job stopped, when it wasn't the user's choice.
     private(set) var stopReasons: [UUID: String] = [:]
     private(set) var interrupted: [TransferJob] = []
+    /// Set by "Show" until the folder has opened and pointed out the new items.
+    private(set) var revealing: Reveal?
     /// Files from the share sheet that still need a place.
     private(set) var shared: SharedInbox.Batch?
     /// Bumped whenever a job changes files on disk, so open folders reload.
@@ -211,6 +213,22 @@ final class TransferCenter {
         work?.cancel()
     }
 
+    /// Opens the folder a finished job put things in.
+    func show(_ job: TransferJob) {
+        let reveal = Reveal(job)
+        revealing = reveal
+        lastFinished = nil
+        Task {
+            // Long enough for a slow server. Normally the folder ends it sooner.
+            try? await Task.sleep(for: .seconds(20))
+            finishRevealing(reveal)
+        }
+    }
+
+    func finishRevealing(_ reveal: Reveal) {
+        if revealing == reveal { revealing = nil }
+    }
+
     func dismissLastFinished() {
         lastFinished = nil
     }
@@ -277,7 +295,7 @@ final class TransferCenter {
             if result.failedCount == 0 {
                 // Successes clear themselves; failures stay until dismissed.
                 Task {
-                    try? await Task.sleep(for: .seconds(6))
+                    try? await Task.sleep(for: .seconds(10))
                     if lastFinished?.id == result.id { lastFinished = nil }
                 }
             }
@@ -398,6 +416,30 @@ final class TransferCenter {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
         }
+    }
+}
+
+/// The folder to open after a transfer, and the new items in it to point out.
+struct Reveal: Equatable {
+    let id = UUID()
+    let folder: String
+    /// Nil for a folder on this device.
+    let serverID: UUID?
+    let names: Set<String>
+
+    init(_ job: TransferJob) {
+        folder = job.destinationFolder
+        serverID = job.operation == .upload ? job.serverID : nil
+        let base = folder.hasSuffix("/") ? folder : folder + "/"
+        names = Set(job.items.compactMap { item in
+            guard item.state != .failed, item.destination.hasPrefix(base) else { return nil }
+            return item.destination.dropFirst(base.count).split(separator: "/").first.map(String.init)
+        })
+    }
+
+    /// Whether this folder is the one being shown.
+    func isIn(_ url: URL) -> Bool {
+        serverID == nil && url.standardizedFileURL.path == URL(fileURLWithPath: folder).standardizedFileURL.path
     }
 }
 

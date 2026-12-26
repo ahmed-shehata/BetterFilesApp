@@ -38,6 +38,8 @@ struct RootView: View {
     @State private var picker = FolderPicker()
     @State private var selection: SidebarItem?
     @State private var path = NavigationPath()
+    /// Set while "Show" picks a location and a folder inside it together.
+    @State private var keepsPath = false
     @State private var renaming: Location?
     @State private var renameText = ""
     @State private var naming: Location?
@@ -61,7 +63,24 @@ struct RootView: View {
             .id(selection)
         }
         .environment(picker)
-        .onChange(of: selection) { path = NavigationPath() }
+        .onChange(of: selection) {
+            if keepsPath { keepsPath = false } else { path = NavigationPath() }
+        }
+        .onChange(of: transfers.revealing) { _, reveal in
+            guard let reveal, let place = place(of: reveal) else { return }
+            if selection == nil {
+                // On iPhone the location has to slide in first, or the folders inside it are dropped.
+                selection = place.item
+                Task {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    if selection == place.item, path.isEmpty { path = place.path }
+                }
+            } else {
+                keepsPath = selection != place.item
+                path = place.path
+                selection = place.item
+            }
+        }
         .onAppear {
             // iPad opens with something in the detail column, like Files.
             if sizeClass == .regular, selection == nil { selection = .onMyDevice }
@@ -128,8 +147,52 @@ struct RootView: View {
             Text(store.lastError ?? "")
         }
         .safeAreaInset(edge: .bottom) {
-            TransferBanner()
+            TransferBanner { place(of: Reveal($0)) != nil }
         }
+    }
+
+    // MARK: - Showing a folder
+
+    /// The sidebar item and the folders to open under it, so Back works as usual.
+    private func place(of reveal: Reveal) -> (item: SidebarItem, path: NavigationPath)? {
+        if let id = reveal.serverID {
+            guard let server = servers.server(id) else { return nil }
+            let start = server.startPath.isEmpty ? servers.homeFolders[id] : server.startPath
+            var path = NavigationPath()
+            if let start, let steps = Self.steps(from: start, to: reveal.folder) {
+                for step in steps { path.append(RemoteRoute(server: server, path: step, title: FTPClient.name(step))) }
+            } else {
+                path.append(RemoteRoute(server: server, path: reveal.folder, title: FTPClient.name(reveal.folder)))
+            }
+            return (.server(id), path)
+        }
+
+        let folder = URL(fileURLWithPath: reveal.folder).standardizedFileURL.path
+        var roots: [(url: URL, location: Location?)] = [(store.appFolder, nil)]
+        roots += store.locations.compactMap { location in store.url(for: location).map { ($0, location) } }
+        // Added folders can be inside each other: the closest one wins.
+        let matches = roots.compactMap { root in
+            Self.steps(from: root.url.standardizedFileURL.path, to: folder).map { (root: root, steps: $0) }
+        }
+        guard let match = matches.min(by: { $0.steps.count < $1.steps.count }) else { return nil }
+        let root = match.root.url
+        var path = NavigationPath()
+        let placement = match.root.location.map(store.placement(of:)) ?? .appFolder
+        if placement == .appFolder { path.append(FolderRoute(url: root, title: store.shownName(of: root), root: root)) }
+        var url = root
+        for step in match.steps {
+            url.appendPathComponent(FTPClient.name(step), isDirectory: true)
+            path.append(FolderRoute(url: url, title: url.lastPathComponent, root: root))
+        }
+        if placement == .list, let location = match.root.location { return (.location(location.id), path) }
+        return (.onMyDevice, path)
+    }
+
+    /// Every folder on the way from `start` (left out) to `end`, or nil if `end` isn't inside it.
+    static func steps(from start: String, to end: String) -> [String]? {
+        let from = start.split(separator: "/"), to = end.split(separator: "/")
+        guard to.starts(with: from) else { return nil }
+        return (from.count..<to.count).map { "/" + to[...$0].joined(separator: "/") }
     }
 
     // MARK: - Sidebar

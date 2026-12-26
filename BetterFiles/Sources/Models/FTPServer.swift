@@ -57,6 +57,9 @@ final class FTPServerStore {
     }
     private static let favoritesKey = "ftpFavorites.v1"
 
+    /// Where each server without a start folder begins, once it has said so.
+    @ObservationIgnored var homeFolders: [UUID: String] = [:]
+
     /// One browsing connection per server, shared by every folder on screen.
     @ObservationIgnored private var sessions: [UUID: FTPSession] = [:]
     private static let key = "ftpServers.v1"
@@ -124,6 +127,7 @@ final class FTPServerStore {
     /// Adds or updates a server.
     func save(_ server: FTPServer, password: String) throws {
         try Passwords.set(password, for: server.id)
+        homeFolders[server.id] = nil
         sessions.removeValue(forKey: server.id)?.close()
         if let index = servers.firstIndex(where: { $0.id == server.id }) {
             servers[index] = server
