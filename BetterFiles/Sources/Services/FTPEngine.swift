@@ -30,6 +30,13 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
     /// Files can be unreadable while the device is locked. Set by the app.
     var isDeviceLocked: () -> Bool = { false }
 
+    /// Off for temporary downloads: no resuming after a relaunch and no receipt.
+    var keepsRecord = true
+
+    private func save() throws {
+        if keepsRecord { try TransferStore.save(job) }
+    }
+
     /// Self-test: seconds to wait before reconnecting.
     var retryDelay: TimeInterval = 2
 
@@ -65,7 +72,7 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
                 throw dropped
             }
             job.planned = true
-            try TransferStore.save(job)
+            try save()
         }
 
         progress = TransferEngine.Progress(filesTotal: job.fileCount, bytesTotal: job.totalBytes)
@@ -99,21 +106,21 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
             } catch let dropped as ConnectionDropped {
                 // The server is gone. Keep the job so it can be resumed, rather
                 // than failing every remaining file one by one.
-                try? TransferStore.save(job)
+                try? save()
                 throw dropped
             } catch where Self.isPermissionError(error) && isDeviceLocked() {
                 // Locked files open again after unlocking, so this isn't a failure.
-                try? TransferStore.save(job)
+                try? save()
                 throw ConnectionDropped(reason: "The device was locked, so iOS closed the file.")
             } catch is CancellationError {
-                try? TransferStore.save(job)
+                try? save()
                 throw CancellationError()
             } catch {
                 job.items[index].state = .failed
                 job.items[index].note = error.localizedDescription
                 Self.removePartial(job.items[index], of: job)
             }
-            try TransferStore.save(job)
+            try save()
             if item.kind != .directory {
                 progress.filesDone += 1
                 progress.bytesDone += item.size
@@ -126,7 +133,7 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
         progress.bytesPerSecond = nil
         report(force: true)
         job.finishedAt = Date()
-        try TransferStore.finish(job)
+        if keepsRecord { try TransferStore.finish(job) }
         return job
     }
 
@@ -431,7 +438,7 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
         setSize(size, index)
         job.items[index].modifiedTime = modified?.timeIntervalSinceReferenceDate
         job.items[index].started = true
-        try TransferStore.save(job)
+        try save()
 
         if offset < size || size == 0 {
             try stream(file, path, from: offset, size: size, client)

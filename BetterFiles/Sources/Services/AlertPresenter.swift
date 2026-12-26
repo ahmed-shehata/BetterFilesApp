@@ -30,6 +30,25 @@ enum AlertPresenter {
         return picked
     }
 
+    /// Shows the share sheet and returns once the user is done with it.
+    static func share(_ files: [URL]) async {
+        let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
+        while true {
+            if let top = topController() {
+                // iPad shows it as a popover, which needs an anchor.
+                sheet.popoverPresentationController?.sourceView = top.view
+                sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+                sheet.popoverPresentationController?.permittedArrowDirections = []
+                top.present(sheet, animated: true)
+                break
+            }
+            guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+        }
+        repeat {
+            try? await Task.sleep(for: .milliseconds(300))
+        } while sheet.presentingViewController != nil
+    }
+
     /// Closes any open sheet. Returns whether there was one.
     static func closeSheets() async -> Bool {
         let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }

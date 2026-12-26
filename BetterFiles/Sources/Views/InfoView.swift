@@ -28,7 +28,7 @@ struct InfoView: View {
                 Section {
                     LabeledContent("Kind", value: item.kindDescription)
                     LabeledContent("Size", value: sizeText)
-                    if item.isDirectory, let folderSize {
+                    if let folderSize {
                         LabeledContent("Contains", value: containsText(folderSize))
                         if folderSize.cloudFiles > 0 {
                             LabeledContent("In iCloud Only", value: "\(Format.size(folderSize.cloudBytes)) in \(count(folderSize.cloudFiles, "file"))")
@@ -41,7 +41,7 @@ struct InfoView: View {
                     }
                 }
 
-                if !item.isDirectory {
+                if !item.isDirectory, !item.isPackage {
                     Section("SHA-256") {
                         if let hash {
                             Text(hash)
@@ -69,7 +69,7 @@ struct InfoView: View {
                 }
             }
             .task {
-                if item.isDirectory {
+                if item.isDirectory || item.isPackage {
                     for await size in FileService.folderSizes(item.url) {
                         folderSize = size
                     }
@@ -92,11 +92,11 @@ struct InfoView: View {
     }
 
     private var sizeText: String {
-        if item.isDirectory {
+        if item.isDirectory || item.isPackage {
             guard let folderSize else { return "Calculating…" }
             return Format.size(folderSize.bytes) + (folderSize.finished ? "" : " so far…")
         }
-        return item.cloud == .notDownloaded ? "Not downloaded" : Format.size(item.size)
+        return item.size == nil ? "Unknown" : Format.size(item.size)
     }
 
     private func containsText(_ size: FileService.FolderSize) -> String {

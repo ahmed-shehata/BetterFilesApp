@@ -6,13 +6,14 @@ struct BetterFilesApp: App {
     @State private var servers = FTPServerStore()
     @State private var transfers = TransferCenter()
 
-    #if DEBUG
     init() {
+        RemoteShare.removeLeftovers()
+        #if DEBUG
         // Read debug launch flags now: UI test runners relaunch without them.
         _ = FileHasher.debugChunkDelay
         DemoLocations.installIfRequested(into: locations)
+        #endif
     }
-    #endif
 
     var body: some Scene {
         WindowGroup {

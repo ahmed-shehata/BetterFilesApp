@@ -20,7 +20,8 @@ struct FileItem: Identifiable, Hashable {
     let url: URL
     var name: String
     let isDirectory: Bool
-    let size: Int64?
+    /// Nil if unknown, e.g. when a server doesn't say.
+    var size: Int64?
     let modified: Date?
     let created: Date?
     let contentType: UTType?
@@ -30,12 +31,24 @@ struct FileItem: Identifiable, Hashable {
     var childCount: Int?
     /// Another app's folder (or BetterFiles' own) shown inside On My iPhone.
     var isAppFolder = false
+    /// A folder that acts as one file, e.g. some Pages documents.
+    var isPackage = false
 
     var id: URL { url }
 
     var childCountLabel: String? {
         guard let childCount else { return nil }
         return childCount == 1 ? "1 item" : "\(childCount) items"
+    }
+
+    /// What to show as the size of a file, or nil if there's nothing useful to say.
+    var sizeLabel: String? {
+        if let size { return Format.size(size) }
+        switch cloud {
+        case .notDownloaded: return "In iCloud"
+        case .downloading: return "Downloading…"
+        case .local, .downloaded: return nil
+        }
     }
 
     var isAvailableLocally: Bool {
@@ -131,7 +144,7 @@ extension FileItem {
         self.url = realURL
         self.name = name
         self.isDirectory = isDirectory
-        self.size = isPlaceholder ? nil : values?.fileSize.map(Int64.init)
+        self.size = isPlaceholder ? FileService.placeholderSize(url) : values?.fileSize.map(Int64.init)
         self.modified = values?.contentModificationDate
         self.created = values?.creationDate
         self.contentType = isPlaceholder
@@ -139,5 +152,6 @@ extension FileItem {
             : (values?.contentType ?? UTType(filenameExtension: realURL.pathExtension))
         self.isHidden = !isPlaceholder && ((values?.isHidden ?? false) || name.hasPrefix("."))
         self.cloud = cloud
+        self.isPackage = !isPlaceholder && (values?.isDirectory ?? false) && (values?.isPackage ?? false)
     }
 }

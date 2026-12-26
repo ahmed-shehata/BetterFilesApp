@@ -215,7 +215,22 @@ final class FTPClient: @unchecked Sendable {
     }
 
     func size(_ path: String) throws -> Int64? {
-        let reply = try command("SIZE \(path)")
+        Self.sizeValue(try command("SIZE \(path)"))
+    }
+
+    /// Asks for the sizes a listing left out: some servers skip them, and the
+    /// classic listing never has them for links. Nil if the server can't tell.
+    func sizes(of names: [String], in folder: String) throws -> [String: Int64]? {
+        var sizes: [String: Int64] = [:]
+        for name in names {
+            let reply = try command("SIZE \(Self.join(folder, name))")
+            if reply.code == 500 || reply.code == 502 { return nil }
+            sizes[name] = Self.sizeValue(reply)
+        }
+        return sizes
+    }
+
+    private static func sizeValue(_ reply: Reply) -> Int64? {
         guard reply.code == 213 else { return nil }
         return reply.text.split(whereSeparator: \.isWhitespace).last.flatMap { Int64($0) }
     }

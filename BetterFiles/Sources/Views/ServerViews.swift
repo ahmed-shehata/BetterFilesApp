@@ -209,6 +209,7 @@ struct RemoteFolderView: View {
     @State private var selection = Set<URL>()
     @State private var pendingDownload: PendingDownload?
     @State private var isPickingUploads = false
+    @State private var sharing: RemoteShare?
     @State private var renameTarget: FileItem?
     @State private var isNamingFolder = false
     @State private var nameText = ""
@@ -251,6 +252,7 @@ struct RemoteFolderView: View {
                     if let path { transfers.upload(urls, sourceRoot: root, to: route.server, folder: path) }
                 }
             }
+            .sheet(item: $sharing) { RemoteShareView(share: $0) }
             .alert("Rename", isPresented: isPresented($renameTarget)) {
                 nameField
                 Button("Cancel", role: .cancel) {}
@@ -334,6 +336,11 @@ struct RemoteFolderView: View {
             }
         }
         .contextMenu {
+            if item.isDirectory {
+                favoriteButton(remotePath(item))
+            } else {
+                Button("Share…", systemImage: "square.and.arrow.up") { share([item]) }
+            }
             Button("Copy To…", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }
             Button("Rename", systemImage: "pencil") {
                 nameText = item.name
@@ -360,6 +367,10 @@ struct RemoteFolderView: View {
                 Button("Copy To…") { pendingDownload = PendingDownload(items: chosen) }
                     .disabled(chosen.isEmpty)
                 Spacer()
+                // Most apps can't receive folders.
+                Button("Share", systemImage: "square.and.arrow.up") { share(chosen) }
+                    .disabled(chosen.isEmpty || chosen.contains(where: \.isDirectory))
+                Spacer()
                 Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = chosen }
                     .disabled(chosen.isEmpty)
             }
@@ -376,6 +387,7 @@ struct RemoteFolderView: View {
                         nameText = ""
                         isNamingFolder = true
                     }
+                    if let path { favoriteButton(path) }
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
                     Divider()
                     Picker("Sort By", selection: $sortKey) {
@@ -394,7 +406,19 @@ struct RemoteFolderView: View {
         }
     }
 
+    private func favoriteButton(_ path: String) -> some View {
+        let isFavorite = servers.favorite(path, on: route.server) != nil
+        return Button(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "star.slash" : "star") {
+            servers.toggleFavorite(path, on: route.server)
+        }
+    }
+
     // MARK: - Work
+
+    private func share(_ items: [FileItem]) {
+        sharing = RemoteShare(paths: items.map(remotePath), server: route.server)
+        endSelection()
+    }
 
     private func remotePath(_ item: FileItem) -> String { FTPClient.join(path ?? "/", item.name) }
 
@@ -416,9 +440,26 @@ struct RemoteFolderView: View {
             path = folder
             items = entries.map { FileItem(remote: $0, in: folder) }
             dropped = nil
+            await fillInSizes()
         } catch {
             guard !Task.isCancelled else { return }
             handle(error)
+        }
+    }
+
+    /// In small batches, so opening something else doesn't have to wait.
+    private func fillInSizes() async {
+        guard let folder = path else { return }
+        var names = (items ?? []).filter { !$0.isDirectory && $0.size == nil }.prefix(400).map(\.name)
+        while !names.isEmpty, !Task.isCancelled {
+            let batch = Array(names.prefix(20))
+            names.removeFirst(batch.count)
+            guard let sizes = try? await servers.session(for: route.server).run({ try $0.sizes(of: batch, in: folder) }) else { return }
+            items = items?.map { item in
+                var item = item
+                if item.size == nil { item.size = sizes[item.name] }
+                return item
+            }
         }
     }
 
@@ -490,7 +531,12 @@ struct RemoteFolderView: View {
         guard let item = renameTarget, nameText != item.name, let name = validName() else { return }
         let old = remotePath(item)
         let new = FTPClient.join(path ?? "/", name)
-        perform { try $0.rename(old, to: new) }
+        let server = route.server
+        let store = servers
+        perform {
+            try $0.rename(old, to: new)
+            Task { @MainActor in store.folderRenamed(old, to: new, on: server) }
+        }
     }
 
     private func createFolder() {
@@ -503,12 +549,15 @@ struct RemoteFolderView: View {
         let folder = path ?? "/"
         let paths = targets.map(remotePath)
         endSelection()
+        let server = route.server
+        let store = servers
         perform { client in
             // Ask again what each one is: a link must be removed, not emptied.
             let entries = try client.list(folder, findLinks: true)
             for path in paths {
                 guard let entry = entries.first(where: { $0.name == FTPClient.name(path) }) else { continue }
                 try client.deleteTree(path, entry: entry)
+                Task { @MainActor in store.foldersDeleted([path], on: server) }
             }
         }
     }
@@ -534,9 +583,9 @@ private struct RemoteRow: View {
 
     private var detail: String {
         var parts: [String] = []
-        if !item.isDirectory { parts.append(Format.size(item.size)) }
+        if !item.isDirectory, let size = item.sizeLabel { parts.append(size) }
         if item.modified != nil { parts.append(Format.relative(item.modified)) }
-        return parts.isEmpty ? "Folder" : parts.joined(separator: " · ")
+        return parts.isEmpty ? item.kindDescription : parts.joined(separator: " · ")
     }
 }
 

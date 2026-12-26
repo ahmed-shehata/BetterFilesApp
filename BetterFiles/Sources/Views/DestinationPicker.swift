@@ -38,6 +38,17 @@ struct DestinationPicker: View {
                     }
                 }
                 if onPickServer != nil, !servers.servers.isEmpty {
+                    if !servers.favorites.isEmpty {
+                        Section("Favorites") {
+                            ForEach(servers.favorites) { favorite in
+                                if let server = servers.server(favorite.serverID) {
+                                    NavigationLink(value: RemoteRoute(server: server, path: favorite.path, title: favorite.name)) {
+                                        Label("\(favorite.name) on \(server.title)", systemImage: "star.fill")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Section("Servers") {
                         ForEach(servers.servers) { server in
                             NavigationLink(value: RemoteRoute(server: server, path: server.startPath, title: server.title)) {

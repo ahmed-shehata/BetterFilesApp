@@ -13,6 +13,7 @@ enum SidebarItem: Hashable {
     case onMyDevice
     case location(UUID)
     case server(UUID)
+    case favorite(UUID)
     case recentlyDeleted
     case activity
 }
@@ -165,6 +166,23 @@ struct RootView: View {
                 Text("Pick any folder in iCloud Drive, \(DeviceStorage.name), a USB drive or a server. BetterFiles keeps access until you remove it. App folders you add appear inside \(DeviceStorage.name).")
             }
 
+            if !servers.favorites.isEmpty {
+                Section("Favorites") {
+                    ForEach(servers.favorites) { favorite in
+                        NavigationLink(value: SidebarItem.favorite(favorite.id)) {
+                            LocationLabel(title: favorite.name, subtitle: servers.server(favorite.serverID)?.title ?? "", symbol: "star.fill")
+                        }
+                        .contextMenu {
+                            Button("Remove from Favorites", systemImage: "star.slash", role: .destructive) { removeFavorite(favorite) }
+                        }
+                    }
+                    .onDelete { offsets in
+                        offsets.map { servers.favorites[$0] }.forEach(removeFavorite)
+                    }
+                    .onMove(perform: servers.moveFavorites)
+                }
+            }
+
             Section {
                 ForEach(servers.servers) { server in
                     serverRow(server)
@@ -220,8 +238,14 @@ struct RootView: View {
         }
     }
 
+    private func removeFavorite(_ favorite: FTPFavorite) {
+        if selection == .favorite(favorite.id) { selection = nil }
+        servers.removeFavorite(favorite)
+    }
+
     private func removeServer(_ server: FTPServer) {
         if selection == .server(server.id) { selection = nil }
+        if case .favorite(let id) = selection, servers.favorites.contains(where: { $0.id == id && $0.serverID == server.id }) { selection = nil }
         servers.remove(server)
     }
 
@@ -283,6 +307,14 @@ struct RootView: View {
                 RemoteFolderView(route: RemoteRoute(server: server, path: server.startPath, title: server.title),
                                  onEdit: { serverForm = .edit(server) })
                     .id(server)
+            }
+        case .favorite(let id):
+            if let favorite = servers.favorites.first(where: { $0.id == id }), let server = servers.server(favorite.serverID) {
+                RemoteFolderView(route: RemoteRoute(server: server, path: favorite.path, title: favorite.name),
+                                 onEdit: { serverForm = .edit(server) })
+                    .id(server)
+            } else {
+                ContentUnavailableView("No Longer a Favorite", systemImage: "star.slash")
             }
         case .recentlyDeleted:
             RecentlyDeletedView()

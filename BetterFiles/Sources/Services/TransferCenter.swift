@@ -402,6 +402,19 @@ final class TransferCenter {
 }
 
 extension TransferEngine.Progress {
+    /// "340 MB of 1.2 GB · 12 MB/s · 1 min left", for transfers over a network.
+    var speedText: String? {
+        guard let rate = bytesPerSecond, rate > 0, bytesTotal > 0 else { return nil }
+        let done = min(bytesTotal, bytesDone + Int64(Double(currentSize) * currentFraction))
+        var parts = ["\(Format.size(done)) of \(Format.size(bytesTotal))", "\(Format.size(Int64(rate)))/s"]
+        let left = Double(bytesTotal - done) / rate
+        if left >= 1, left < 86400 * 7 {
+            let time = Duration.seconds(left).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1))
+            parts.append("\(time) left")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     /// "3 of 4" while the third file is being worked on; "4 of 4" once done.
     var positionText: String {
         let position = current.isEmpty ? filesDone : min(filesDone + 1, max(filesTotal, 1))

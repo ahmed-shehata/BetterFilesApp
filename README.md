@@ -59,6 +59,7 @@ access to it until you remove it.
 
 - Save as many [servers](#ftp-servers) as you like and open one with a tap
 - Upload and download files or whole folders, with speed and time remaining
+- Add folders you use often to Favorites, and share files to other apps straight from a server
 - Dropped connections reconnect and continue, in both directions
 
 **Archives**

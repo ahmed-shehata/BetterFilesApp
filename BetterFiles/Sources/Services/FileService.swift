@@ -32,11 +32,29 @@ enum FileService {
             .filter { !isInternal($0.lastPathComponent) }
             .compactMap(FileItem.init(listingURL:))
             .map { item in
+                if item.isPackage {
+                    var package = item
+                    package.size = packageSize(item.url)
+                    return package
+                }
                 guard item.isDirectory else { return item }
                 var folder = item
                 folder.childCount = visibleChildCount(of: item.url)
                 return folder
             }
+    }
+
+    /// The size of everything in a package. Nil for huge ones, which would hold up the listing.
+    private static func packageSize(_ url: URL) -> Int64? {
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else { return nil }
+        var total: Int64 = 0
+        var count = 0
+        while let child = enumerator.nextObject() as? URL {
+            count += 1
+            if count > 2000 { return nil }
+            total += Int64((try? child.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return total
     }
 
     /// Number of visible items directly inside a folder, matching what the
@@ -153,7 +171,7 @@ enum FileService {
             }
             if name.hasPrefix("."), name.hasSuffix(".icloud") {
                 // Older iCloud placeholder: the real size is inside it.
-                let bytes = placeholderSize(child)
+                let bytes = placeholderSize(child) ?? 0
                 size.bytes += bytes
                 size.cloudBytes += bytes
                 size.files += 1
@@ -181,10 +199,10 @@ enum FileService {
         return size
     }
 
-    private static func placeholderSize(_ url: URL) -> Int64 {
+    static func placeholderSize(_ url: URL) -> Int64? {
         guard let data = try? Data(contentsOf: url),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return 0 }
-        return (plist["NSURLFileSizeKey"] as? NSNumber)?.int64Value ?? 0
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return (plist["NSURLFileSizeKey"] as? NSNumber)?.int64Value
     }
 
     // MARK: - Helpers

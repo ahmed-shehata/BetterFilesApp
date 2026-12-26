@@ -40,15 +40,77 @@ struct FTPServer: Identifiable, Codable, Hashable {
     }
 }
 
+/// A folder on a server, listed in the sidebar to open directly.
+struct FTPFavorite: Identifiable, Codable, Hashable {
+    var id = UUID()
+    let serverID: UUID
+    var path: String
+    var name: String { path == "/" ? "Top Folder" : FTPClient.name(path) }
+}
+
 /// The saved servers.
 @Observable
 final class FTPServerStore {
     private(set) var servers: [FTPServer] = []
+    private(set) var favorites: [FTPFavorite] = [] {
+        didSet { if let data = try? JSONEncoder().encode(favorites) { UserDefaults.standard.set(data, forKey: Self.favoritesKey) } }
+    }
+    private static let favoritesKey = "ftpFavorites.v1"
+
     /// One browsing connection per server, shared by every folder on screen.
     @ObservationIgnored private var sessions: [UUID: FTPSession] = [:]
     private static let key = "ftpServers.v1"
 
-    init() { servers = Self.saved() }
+    init() {
+        servers = Self.saved()
+        if let data = UserDefaults.standard.data(forKey: Self.favoritesKey),
+           let saved = try? JSONDecoder().decode([FTPFavorite].self, from: data) {
+            favorites = saved.filter { favorite in servers.contains { $0.id == favorite.serverID } }
+        }
+    }
+
+    // MARK: - Favorites
+
+    func favorite(_ path: String, on server: FTPServer) -> FTPFavorite? {
+        favorites.first { $0.serverID == server.id && $0.path == path }
+    }
+
+    func toggleFavorite(_ path: String, on server: FTPServer) {
+        if let favorite = favorite(path, on: server) {
+            removeFavorite(favorite)
+        } else {
+            favorites.append(FTPFavorite(serverID: server.id, path: path))
+        }
+    }
+
+    func removeFavorite(_ favorite: FTPFavorite) { favorites.removeAll { $0.id == favorite.id } }
+
+    func moveFavorites(fromOffsets source: IndexSet, toOffset destination: Int) {
+        let moving = source.sorted().map { favorites[$0] }
+        let target = destination - source.filter { $0 < destination }.count
+        var list = favorites.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        list.insert(contentsOf: moving, at: target)
+        favorites = list
+    }
+
+    /// Follows a folder renamed here, including favorites inside it.
+    func folderRenamed(_ path: String, to newPath: String, on server: FTPServer) {
+        favorites = favorites.map { favorite in
+            guard favorite.serverID == server.id, favorite.path == path || favorite.path.hasPrefix(path + "/") else { return favorite }
+            var favorite = favorite
+            favorite.path = newPath + favorite.path.dropFirst(path.count)
+            return favorite
+        }
+    }
+
+    /// Drops favorites that were just deleted from the server.
+    func foldersDeleted(_ paths: [String], on server: FTPServer) {
+        favorites.removeAll { favorite in
+            favorite.serverID == server.id && paths.contains { favorite.path == $0 || favorite.path.hasPrefix($0 + "/") }
+        }
+    }
+
+    // MARK: - Servers
 
     func server(_ id: UUID) -> FTPServer? { servers.first { $0.id == id } }
 
@@ -73,6 +135,7 @@ final class FTPServerStore {
 
     func remove(_ server: FTPServer) {
         servers.removeAll { $0.id == server.id }
+        favorites.removeAll { $0.serverID == server.id }
         sessions.removeValue(forKey: server.id)?.close()
         try? Passwords.set("", for: server.id)
         store()

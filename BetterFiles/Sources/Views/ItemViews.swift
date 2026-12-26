@@ -99,8 +99,8 @@ struct FileRow: View {
             guard let count = item.childCountLabel else { return date }
             return date.isEmpty ? count : "\(count) · \(date)"
         }
-        let size = item.cloud == .notDownloaded ? "In iCloud" : Format.size(item.size)
-        return date.isEmpty ? size : "\(size) · \(date)"
+        let parts = [item.sizeLabel, date.isEmpty ? nil : date].compactMap { $0 }
+        return parts.isEmpty ? item.kindDescription : parts.joined(separator: " · ")
     }
 }
 
@@ -121,7 +121,7 @@ struct FileGridCell: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .truncationMode(.middle)
-            Text(item.isDirectory ? (item.childCountLabel ?? Format.relative(item.modified)) : Format.size(item.size))
+            Text((item.isDirectory ? item.childCountLabel : item.sizeLabel) ?? Format.relative(item.modified))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

@@ -23,7 +23,7 @@ struct TransferBanner: View {
                             .foregroundStyle(active.progress.problem == nil ? Color.secondary : .orange)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        if let speed = speed(active.progress) {
+                        if let speed = active.progress.speedText {
                             Text(speed)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
@@ -85,19 +85,6 @@ struct TransferBanner: View {
 
     private func fraction(_ p: TransferEngine.Progress) -> Double {
         p.overallFraction
-    }
-
-    /// "340 MB of 1.2 GB · 12 MB/s · 1 min left", for transfers over a network.
-    private func speed(_ p: TransferEngine.Progress) -> String? {
-        guard let rate = p.bytesPerSecond, rate > 0, p.bytesTotal > 0 else { return nil }
-        let done = min(p.bytesTotal, p.bytesDone + Int64(Double(p.currentSize) * p.currentFraction))
-        var parts = ["\(Format.size(done)) of \(Format.size(p.bytesTotal))", "\(Format.size(Int64(rate)))/s"]
-        let left = Double(p.bytesTotal - done) / rate
-        if left >= 1, left < 86400 * 7,
-           let text = Duration.seconds(left).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1)) as String? {
-            parts.append("\(text) left")
-        }
-        return parts.joined(separator: " · ")
     }
 
     private func detail(_ p: TransferEngine.Progress) -> String {
