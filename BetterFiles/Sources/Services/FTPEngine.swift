@@ -6,6 +6,13 @@ struct ConnectionDropped: LocalizedError {
     var errorDescription: String? { reason }
 }
 
+/// The server renamed the old file but then refused everything else.
+private struct ReplaceRefused: LocalizedError {
+    let oldName: String
+    let reason: String
+    var errorDescription: String? { "\(reason) The old file is still on the server, now called “\(oldName)”." }
+}
+
 /// Copies files to or from a saved FTP server as a queued, resumable job.
 ///
 /// Downloads go to a hidden file and get their real name only once complete.
@@ -29,6 +36,11 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
 
     /// Files can be unreadable while the device is locked. Set by the app.
     var isDeviceLocked: () -> Bool = { false }
+
+    /// Asks about names that are taken. Without it, both are kept.
+    var resolveNames: NameResolver?
+    /// Kept so a dropped connection while planning doesn't ask again.
+    private var choices: [String: NameChoice]?
 
     /// Off for temporary downloads: no resuming after a relaunch and no receipt.
     var keepsRecord = true
@@ -84,7 +96,8 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
         if job.operation == .download { try checkSpace() }
         report(force: true)
 
-        for index in job.items.indices where job.items[index].state == .pending {
+        // "Verified" is an upload that arrived but hasn't replaced the old file yet.
+        for index in job.items.indices where job.items[index].state == .pending || job.items[index].state == .verified {
             let item = job.items[index]
             if item.kind != .directory {
                 progress.current = FTPClient.name(item.destination)
@@ -99,7 +112,13 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
                         try self.fm.createDirectory(atPath: item.destination, withIntermediateDirectories: true)
                     case (.download, _): try self.download(index, client)
                     case (_, .directory): try self.makeRemoteFolder(item.destination, client)
-                    default: try self.upload(index, client)
+                    default:
+                        if self.job.items[index].state == .pending { try self.upload(index, client) }
+                        if item.isReplacing {
+                            self.job.items[index].state = .verified
+                            try self.save()
+                            try self.putInPlace(index, client)
+                        }
                     }
                 }
                 job.items[index].state = .done
@@ -116,6 +135,10 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
                 try? save()
                 throw CancellationError()
             } catch {
+                if job.operation == .upload, item.isReplacing, item.kind == .file {
+                    // The old file is still there, so the new one isn't needed.
+                    try? lock.withLock { client }?.deleteFile(Self.replacementPath(for: item))
+                }
                 job.items[index].state = .failed
                 job.items[index].note = error.localizedDescription
                 Self.removePartial(job.items[index], of: job)
@@ -223,41 +246,77 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
 
     // MARK: - Planning
 
+    /// Asks about taken names once, then drops what the user wants to skip.
+    private func choose(_ conflicts: [NameConflict]) throws {
+        if choices == nil, let resolveNames, !conflicts.isEmpty {
+            guard let answers = resolveNames(conflicts) else { throw StoppedByUser() }
+            choices = answers
+        }
+        job.sources.removeAll { choices?[$0] == .skip }
+        if job.sources.isEmpty { throw StoppedByUser() }
+    }
+
     private func planDownload() throws {
         let client = try connected()
         let folder = URL(fileURLWithPath: job.destinationFolder, isDirectory: true)
         var reserved = Set<String>()
         var listings: [String: [FTPClient.Entry]] = [:]
 
-        func add(_ path: String, _ entry: FTPClient.Entry, to target: URL, depth: Int) throws {
+        func kind(_ entry: FTPClient.Entry, _ old: URL) -> NameConflict.Kind {
+            guard FileDetails(current: old).isDirectory == entry.isDirectory, !NameConflict.isLink(old) else { return .different }
+            guard entry.isDirectory else { return .file }
+            return NameConflict.isPackage(old) ? .different : .folder
+        }
+
+        /// With `replacing`, a file takes the place of one with the same name
+        /// and a folder is merged.
+        func add(_ path: String, _ entry: FTPClient.Entry, in folder: URL, replacing: Bool, depth: Int) throws {
             try checkAborted()
             guard depth < FTPListing.maxDepth else { throw FTPError.tooDeep }
+            let name = Self.localName(entry.name)
+            let wanted = folder.appendingPathComponent(name, isDirectory: entry.isDirectory)
+            let old = replacing && !reserved.contains(wanted.path) && fm.fileExists(atPath: wanted.path) ? kind(entry, wanted) : nil
+            let target = old == .file || old == .folder ? wanted
+                : FileService.uniqueURL(for: name, in: folder, isDirectory: entry.isDirectory, reserved: reserved)
             reserved.insert(target.path)
             guard entry.isDirectory else {
                 job.items.append(TransferItem(kind: .file, source: path, destination: target.path, size: entry.size ?? 0,
-                                              modifiedTime: entry.modified?.timeIntervalSinceReferenceDate))
+                                              modifiedTime: entry.modified?.timeIntervalSinceReferenceDate,
+                                              replaces: old == .file ? true : nil))
                 return
             }
             job.items.append(TransferItem(kind: .directory, source: path, destination: target.path))
             for child in try client.list(path, findLinks: true) {
                 // A link to a folder could lead back here, so only follow ones picked by hand.
                 if child.isLink, child.isDirectory { continue }
-                let place = FileService.uniqueURL(for: Self.localName(child.name), in: target, isDirectory: child.isDirectory, reserved: reserved)
-                try add(FTPClient.join(path, child.name), child, to: place, depth: depth + 1)
+                try add(FTPClient.join(path, child.name), child, in: target, replacing: old == .folder, depth: depth + 1)
             }
         }
 
+        var found: [String: FTPClient.Entry] = [:]
+        var conflicts: [NameConflict] = []
         for path in job.sources {
             let parent = FTPClient.parent(path)
             let siblings = try listings[parent] ?? client.list(parent)
             listings[parent] = siblings
-            guard let entry = siblings.first(where: { $0.name == FTPClient.name(path) }) else {
+            guard let entry = siblings.first(where: { $0.name == FTPClient.name(path) }) else { continue }
+            found[path] = entry
+            let place = folder.appendingPathComponent(Self.localName(entry.name))
+            if fm.fileExists(atPath: place.path) {
+                let old = FileDetails(current: place)
+                conflicts.append(NameConflict(source: path, name: place.lastPathComponent, kind: kind(entry, place),
+                                              oldSize: old.size, oldDate: old.modified, newSize: entry.size, newDate: entry.modified))
+            }
+        }
+        try choose(conflicts)
+
+        for path in job.sources {
+            guard let entry = found[path] else {
                 job.items.append(TransferItem(kind: .file, source: path, destination: "", state: .failed,
                                               note: TransferError.missingSource.localizedDescription))
                 continue
             }
-            let place = FileService.uniqueURL(for: Self.localName(entry.name), in: folder, isDirectory: entry.isDirectory, reserved: reserved)
-            try add(path, entry, to: place, depth: 0)
+            try add(path, entry, in: folder, replacing: choices?[path] == .replace, depth: 0)
         }
     }
 
@@ -266,35 +325,91 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
         FileService.isInternal(name) ? "_" + name : name.replacingOccurrences(of: ":", with: "-")
     }
 
+    /// The names in a server folder. Ignores case, because many servers do.
+    private struct RemoteNames {
+        private var entries: [String: FTPClient.Entry] = [:]
+        private(set) var taken: Set<String> = []
+
+        init(_ list: [FTPClient.Entry]) {
+            for entry in list { entries[entry.name.lowercased()] = entry }
+            // An exact match wins over one that only differs in case.
+            exact = Dictionary(list.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+            taken = Set(entries.keys)
+        }
+
+        private var exact: [String: FTPClient.Entry]
+
+        func old(_ name: String) -> FTPClient.Entry? { exact[name] ?? entries[name.lowercased()] }
+
+        /// Each old item can be replaced or merged only once.
+        mutating func claim(_ entry: FTPClient.Entry) {
+            exact[entry.name] = nil
+            entries[entry.name.lowercased()] = nil
+        }
+
+        mutating func reserve(_ name: String) { taken.insert(name.lowercased()) }
+    }
+
     private func planUpload() throws {
         let client = try connected()
-        var taken = Set(try client.list(job.destinationFolder).map { $0.name.lowercased() })
+        // Links are looked up too: replacing one could change a file elsewhere.
+        let names = RemoteNames(try client.list(job.destinationFolder, findLinks: true))
 
-        func add(_ url: URL, to path: String, depth: Int) throws {
+        func isFolder(_ url: URL) -> Bool {
+            var isDirectory: ObjCBool = false
+            return fm.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+
+        func kind(_ url: URL, _ old: FTPClient.Entry) -> NameConflict.Kind {
+            guard isFolder(url) == old.isDirectory, !old.isLink else { return .different }
+            guard old.isDirectory else { return .file }
+            return NameConflict.isPackage(url) ? .different : .folder
+        }
+
+        /// With `replacing`, a file takes the place of one with the same name
+        /// and a folder is merged. `names` is what's in `folder` on the server,
+        /// or nil if the folder is new.
+        func add(_ url: URL, in folder: String, names: inout RemoteNames?, replacing: Bool, depth: Int) throws {
             try checkAborted()
             guard depth < FTPListing.maxDepth else { throw FTPError.tooDeep }
-            var isDirectory: ObjCBool = false
-            let exists = fm.fileExists(atPath: url.path, isDirectory: &isDirectory)
-            guard exists, isDirectory.boolValue else {
+            let isDirectory = isFolder(url)
+            var name = url.lastPathComponent
+            var old: NameConflict.Kind?
+            if replacing, let entry = names?.old(name), kind(url, entry) != .different {
+                old = kind(url, entry)
+                name = entry.name
+                names?.claim(entry)
+            } else if let taken = names?.taken {
+                name = Self.freeName(name, isDirectory: isDirectory, taken: taken)
+            }
+            names?.reserve(name)
+            let path = FTPClient.join(folder, name)
+            guard isDirectory else {
                 let details = FileDetails(of: url)
                 job.items.append(TransferItem(kind: .file, source: url.path, destination: path, size: details.size ?? 0,
-                                              modifiedTime: details.modified?.timeIntervalSinceReferenceDate))
+                                              modifiedTime: details.modified?.timeIntervalSinceReferenceDate,
+                                              replaces: old == .file ? true : nil))
                 return
             }
             job.items.append(TransferItem(kind: .directory, source: url.path, destination: path))
+            var inside = old == .folder ? RemoteNames(try client.list(path, findLinks: true)) : nil
             for child in try FileService.list(url).sorted(by: { $0.name < $1.name }) {
-                if (try? fm.destinationOfSymbolicLink(atPath: child.url.path)) != nil { continue }
-                try add(child.url, to: FTPClient.join(path, child.name), depth: depth + 1)
+                if NameConflict.isLink(child.url) { continue }
+                try add(child.url, in: path, names: &inside, replacing: old == .folder, depth: depth + 1)
             }
         }
 
-        for source in job.sources {
+        try choose(job.sources.compactMap { source in
             let url = URL(fileURLWithPath: source)
-            var isDirectory: ObjCBool = false
-            fm.fileExists(atPath: source, isDirectory: &isDirectory)
-            let name = Self.freeName(url.lastPathComponent, isDirectory: isDirectory.boolValue, taken: taken)
-            taken.insert(name.lowercased())
-            try add(url, to: FTPClient.join(job.destinationFolder, name), depth: 0)
+            guard fm.fileExists(atPath: source), let old = names.old(url.lastPathComponent) else { return nil }
+            let new = FileDetails(current: url)
+            return NameConflict(source: source, name: url.lastPathComponent, kind: kind(url, old),
+                                oldSize: old.isDirectory ? nil : old.size, oldDate: old.modified, newSize: new.size, newDate: new.modified)
+        })
+
+        var top: RemoteNames? = names
+        for source in job.sources {
+            try add(URL(fileURLWithPath: source), in: job.destinationFolder, names: &top, replacing: choices?[source] == .replace, depth: 0)
         }
     }
 
@@ -378,6 +493,14 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
         if let time = item.modifiedTime {
             try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: time)], ofItemAtPath: partial.path)
         }
+        if item.isReplacing {
+            let existed = fm.fileExists(atPath: target.path)
+            try RecentlyDeleted.replace(target, with: partial, root: URL(fileURLWithPath: job.destinationRoot))
+            if existed {
+                job.items[index].note = [job.items[index].note, "The file it replaced is in Recently Deleted"].compactMap { $0 }.joined(separator: " ")
+            }
+            return
+        }
         let place = fm.fileExists(atPath: target.path)
             ? FileService.uniqueURL(for: target.lastPathComponent, in: target.deletingLastPathComponent(), isDirectory: false)
             : target
@@ -410,14 +533,15 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
 
     private func send(_ url: URL, _ index: Int, _ client: FTPClient) throws {
         guard fm.fileExists(atPath: url.path) else { throw TransferError.missingSource }
-        var path = job.items[index].destination
+        let isReplacing = job.items[index].isReplacing
+        var path = isReplacing ? Self.replacementPath(for: job.items[index]) : job.items[index].destination
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let size = Int64(try file.seekToEnd())
         let modified = FileDetails(current: url).modified
 
         // Something else may have taken this name since the job was planned.
-        if job.items[index].started != true, try client.size(path) != nil {
+        if !isReplacing, job.items[index].started != true, try client.size(path) != nil {
             let folder = FTPClient.parent(path)
             let taken = Set(try client.list(folder).map { $0.name.lowercased() })
             path = FTPClient.join(folder, Self.freeName(FTPClient.name(path), isDirectory: false, taken: taken))
@@ -451,6 +575,56 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
             job.items[index].note = "The server didn't give a size, so this copy couldn't be checked."
         }
         if let modified { try? client.setModified(path, modified) }
+    }
+
+    /// "photo (new 1a2b3c4d).jpg", next to the file it will replace. The name
+    /// stays the same if the upload is resumed.
+    private static func replacementPath(for item: TransferItem, _ word: String = "new") -> String {
+        let name = FTPClient.name(item.destination) as NSString
+        let mark = "(\(word) \(item.id.uuidString.prefix(8).lowercased()))"
+        let ext = name.pathExtension
+        return FTPClient.join(FTPClient.parent(item.destination),
+                              ext.isEmpty ? "\(name) \(mark)" : "\(name.deletingPathExtension) \(mark).\(ext)")
+    }
+
+    /// Swaps a finished upload in for the file it replaces. The old file is
+    /// renamed first and deleted last, so it can be put back if the server
+    /// refuses. Looks at what's there, so it can continue after a drop.
+    private func putInPlace(_ index: Int, _ client: FTPClient) throws {
+        let item = job.items[index]
+        let place = item.destination
+        let new = Self.replacementPath(for: item)
+        let old = Self.replacementPath(for: item, "old")
+        func names() throws -> Set<String> { Set(try client.list(FTPClient.parent(place)).map(\.name)) }
+        func has(_ path: String, _ names: Set<String>) -> Bool { names.contains(FTPClient.name(path)) }
+
+        var present = try names()
+        if has(new, present) {
+            if has(place, present) {
+                // Left from a try that was put back.
+                if has(old, present) { try client.deleteFile(old) }
+                try client.rename(place, to: old)
+            }
+            do {
+                try client.rename(new, to: place)
+            } catch let error as FTPError where !error.isConnectionLoss {
+                do {
+                    if has(place, present) || has(old, present) { try client.rename(old, to: place) }
+                } catch let undo as FTPError where !undo.isConnectionLoss {
+                    throw ReplaceRefused(oldName: FTPClient.name(old), reason: error.localizedDescription)
+                }
+                throw error
+            }
+            present = try names()
+        }
+        guard has(place, present) else { throw TransferError.missingSource }
+        if has(old, present) {
+            do {
+                try client.deleteFile(old)
+            } catch let error as FTPError where !error.isConnectionLoss {
+                job.items[index].note = "The server wouldn't delete the old file. It's now called “\(FTPClient.name(old))”."
+            }
+        }
     }
 
     private func stream(_ file: FileHandle, _ path: String, from offset: Int64, size: Int64, _ client: FTPClient) throws {

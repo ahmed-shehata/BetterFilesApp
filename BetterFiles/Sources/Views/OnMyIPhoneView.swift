@@ -9,6 +9,8 @@ struct OnMyIPhoneView: View {
     @Environment(FolderPicker.self) private var picker
 
     var body: some View {
+        // Counts items again after each transfer.
+        let _ = transfers.revision
         let appFolders = store.appFolders
         Group {
             if let root = store.onMyIPhoneRoot {

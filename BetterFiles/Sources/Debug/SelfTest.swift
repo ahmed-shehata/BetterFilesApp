@@ -48,6 +48,12 @@ enum SelfTest {
             ("verified move removes original", verifiedMove),
             ("move folder tree", moveTree),
             ("never overwrites", noOverwrite),
+            ("replace keeps the old file in Recently Deleted", replaceFile),
+            ("merge folders", mergeFolders),
+            ("skip, keep both and stop", skipAndStop),
+            ("failed replace keeps the old file", failedReplace),
+            ("replace resumes after a crash", resumeReplace),
+            ("copying in place never asks", copyInPlace),
             ("source changed during move", sourceChanged),
             ("corrupted copy is rejected", corruptedCopy),
             ("resume after crash before removal", resumeAfterVerify),
@@ -293,6 +299,140 @@ enum SelfTest {
             try expect(read(source) == "edited", "edited source lost")
             return moved.items.first?.note ?? ""
         }
+    }
+
+    // MARK: Taken names
+
+    private static func trashed(_ root: URL) -> [String] {
+        RecentlyDeleted.entries(in: root).compactMap { read($0.item) }.sorted()
+    }
+
+    private static func leftovers(_ root: URL) -> [String] {
+        (fm.enumerator(atPath: root.path)?.allObjects as? [String] ?? []).filter { $0.contains(".bf-") }
+    }
+
+    /// Copy, move between storage and instant move.
+    private static func eachWay(_ body: (TransferJob.Operation, Bool) throws -> Void) throws {
+        for (operation, instant) in [(TransferJob.Operation.copy, false), (.move, false), (.copy, true), (.move, true)] {
+            for root in [a!, b!] {
+                try fm.removeItem(at: root)
+                try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            }
+            try body(operation, instant)
+            try expect(leftovers(a).isEmpty && leftovers(b).isEmpty, "leftovers \(leftovers(a) + leftovers(b))")
+        }
+    }
+
+    private static func replaceFile() throws -> String {
+        try eachWay { operation, instant in
+            let source = a.appendingPathComponent("one.txt"), target = b.appendingPathComponent("one.txt")
+            try write("new", source)
+            try write("old", target)
+            let runner = instant ? TransferEngine(job: job(operation, [source], to: b)) : engine(job(operation, [source], to: b))
+            var asked: [NameConflict] = []
+            runner.resolveNames = { asked = $0; return [source.path: .replace] }
+            let done = try runner.run()
+            try expect(done.failedCount == 0, "failed \(done.items.compactMap(\.note))")
+            try expect(asked.count == 1 && asked[0].kind == .file && asked[0].oldSize == 3, "asked \(asked)")
+            try expect(read(target) == "new" && trashed(b) == ["old"], "target \(read(target) ?? "-"), trash \(trashed(b))")
+            try expect(fm.fileExists(atPath: source.path) == (operation == .copy), "source")
+            try expect(!fm.fileExists(atPath: b.appendingPathComponent("one 2.txt").path), "kept both")
+        }
+        return "copied and moved, both ways"
+    }
+
+    private static func mergeFolders() throws -> String {
+        try eachWay { operation, instant in
+            let source = a.appendingPathComponent("Trip"), target = b.appendingPathComponent("Trip")
+            try write("new", source.appendingPathComponent("same.txt"))
+            try write("added", source.appendingPathComponent("Day 1/added.txt"))
+            try write("new", source.appendingPathComponent("Day 1/same.txt"))
+            try write("fresh", source.appendingPathComponent("Day 2/fresh.txt"))
+            try write("file", source.appendingPathComponent("odd"))
+            try write("old", target.appendingPathComponent("same.txt"))
+            try write("old", target.appendingPathComponent("Day 1/same.txt"))
+            try write("keep", target.appendingPathComponent("Day 1/keep.txt"))
+            try write("inside", target.appendingPathComponent("odd/inside.txt"))
+            let runner = instant ? TransferEngine(job: job(operation, [source], to: b)) : engine(job(operation, [source], to: b))
+            runner.resolveNames = { $0.first?.kind == .folder ? [source.path: .replace] : nil }
+            let done = try runner.run()
+            try expect(done.failedCount == 0, "failed \(done.items.compactMap(\.note))")
+            let expected = ["same.txt": "new", "Day 1/added.txt": "added", "Day 1/same.txt": "new", "Day 1/keep.txt": "keep",
+                            "Day 2/fresh.txt": "fresh", "odd/inside.txt": "inside", "odd 2": "file"]
+            for (path, text) in expected {
+                try expect(read(target.appendingPathComponent(path)) == text, "\(operation) \(path): \(read(target.appendingPathComponent(path)) ?? "-")")
+            }
+            try expect(trashed(b) == ["old", "old"], "trash \(trashed(b))")
+            try expect(fm.fileExists(atPath: source.path) == (operation == .copy), "source folder")
+        }
+        return "nothing lost in the folder that was there"
+    }
+
+    private static func skipAndStop() throws -> String {
+        let one = a.appendingPathComponent("one.txt"), two = a.appendingPathComponent("two.txt"), three = a.appendingPathComponent("three.txt")
+        for url in [one, two, three] { try write("new", url) }
+        for name in ["one.txt", "two.txt"] { try write("old", b.appendingPathComponent(name)) }
+        let stopped = engine(job(.copy, [one, two, three], to: b))
+        stopped.resolveNames = { _ in nil }
+        do {
+            try stopped.run()
+            throw Failure(description: "ran on")
+        } catch is StoppedByUser {}
+        try expect(!fm.fileExists(atPath: b.appendingPathComponent("three.txt").path), "copied after stop")
+        let runner = engine(job(.move, [one, two, three], to: b))
+        runner.resolveNames = { _ in [one.path: .skip, two.path: .keepBoth] }
+        let done = try runner.run()
+        try expect(done.sources.count == 2 && done.failedCount == 0, "job \(done.sources)")
+        try expect(read(one) == "new" && read(b.appendingPathComponent("one.txt")) == "old", "skip")
+        try expect(read(b.appendingPathComponent("two.txt")) == "old" && read(b.appendingPathComponent("two 2.txt")) == "new", "keep both")
+        try expect(read(b.appendingPathComponent("three.txt")) == "new", "others")
+        return "ok"
+    }
+
+    private static func failedReplace() throws -> String {
+        let source = a.appendingPathComponent("one.txt"), target = b.appendingPathComponent("one.txt")
+        try write("new", source)
+        try write("old", target)
+        let runner = engine(job(.move, [source], to: b))
+        runner.resolveNames = { _ in [source.path: .replace] }
+        runner.hookAfterCopy = { try write("bad", $0) }
+        let done = try runner.run()
+        try expect(done.failedCount == 1, "not refused")
+        try expect(read(target) == "old" && read(source) == "new", "changed something")
+        try expect(trashed(b).isEmpty && leftovers(b).isEmpty, "left \(trashed(b)) \(leftovers(b))")
+        return done.items.first?.note ?? ""
+    }
+
+    private static func resumeReplace() throws -> String {
+        let source = a.appendingPathComponent("one.txt"), target = b.appendingPathComponent("one.txt")
+        try write("new", source)
+        try write("old", target)
+        let runner = engine(job(.move, [source], to: b))
+        runner.resolveNames = { _ in [source.path: .replace] }
+        runner.hookAfterVerify = { _ in throw CancellationError() }
+        do {
+            try runner.run()
+            throw Failure(description: "ran on")
+        } catch is CancellationError {}
+        try expect(read(target) == "old" && read(source) == "new", "swapped too early")
+        // Quit right after the swap, before it was written down.
+        let saved = try journal(runner.job.id)
+        let copy = saved.items[0].replacementURL
+        try RecentlyDeleted.replace(target, with: copy, root: b)
+        let done = try engine(saved).run()
+        try expect(done.failedCount == 0, "failed \(done.items.compactMap(\.note))")
+        try expect(read(target) == "new" && trashed(b) == ["old"] && !fm.fileExists(atPath: source.path), "after resume")
+        return "ok"
+    }
+
+    private static func copyInPlace() throws -> String {
+        let source = a.appendingPathComponent("one.txt")
+        try write("one", source)
+        let runner = TransferEngine(job: job(.copy, [source], to: a, destinationRoot: a))
+        runner.resolveNames = { _ in nil }
+        try runner.run()
+        try expect(read(source) == "one" && read(a.appendingPathComponent("one 2.txt")) == "one", "not both")
+        return "ok"
     }
 
     private static func archiveRoundTrip(_ format: ArchiveFormat) throws -> String {

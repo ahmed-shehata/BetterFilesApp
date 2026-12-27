@@ -247,12 +247,15 @@ final class TransferCenter {
             let report: (TransferEngine.Progress) -> Void = { progress in
                 Task { @MainActor [weak self] in self?.update(progress) }
             }
-            let runner: JobRunner = if job.operation.isArchive {
-                ArchiveEngine(job: job, password: password, onProgress: report)
+            let runner: JobRunner
+            if job.operation.isArchive {
+                runner = ArchiveEngine(job: job, password: password, onProgress: report)
             } else if job.operation.isRemote {
-                Self.ftpEngine(job, report)
+                runner = Self.ftpEngine(job, self, report)
             } else {
-                TransferEngine(job: job, onProgress: report)
+                let engine = TransferEngine(job: job, onProgress: report)
+                engine.resolveNames = { [weak self] in Self.askAboutNames($0, job, self) }
+                runner = engine
             }
             do {
                 return try await withTaskCancellationHandler {
@@ -260,6 +263,10 @@ final class TransferCenter {
                 } onCancel: {
                     runner.abort()
                 }
+            } catch is StoppedByUser {
+                // Nothing was copied yet, so there's nothing to resume.
+                TransferStore.discard(job)
+                return nil
             } catch is CancellationError {
                 // Cancelled or out of time: keep the journal for resuming.
                 try? TransferStore.save(runner.job)
@@ -331,12 +338,29 @@ final class TransferCenter {
         }
     }
 
-    private nonisolated static func ftpEngine(_ job: TransferJob, _ report: @escaping (TransferEngine.Progress) -> Void) -> FTPEngine {
+    private nonisolated static func ftpEngine(_ job: TransferJob, _ center: TransferCenter?, _ report: @escaping (TransferEngine.Progress) -> Void) -> FTPEngine {
         let engine = FTPEngine(job: job, onProgress: report)
+        engine.resolveNames = { [weak center] in askAboutNames($0, job, center) }
         engine.isDeviceLocked = {
             DispatchQueue.main.sync { !UIApplication.shared.isProtectedDataAvailable }
         }
         return engine
+    }
+
+    /// Holds the job, off the main thread, until the user has answered.
+    private nonisolated static func askAboutNames(_ conflicts: [NameConflict], _ job: TransferJob, _ center: TransferCenter?) -> [String: NameChoice]? {
+        final class Box: @unchecked Sendable { var answer: [String: NameChoice]? }
+        let box = Box()
+        let answered = DispatchSemaphore(value: 0)
+        Task { @MainActor in
+            if UIApplication.shared.applicationState == .background { TransferNotifier.post(.question(job)) }
+            center?.active?.progress.problem = "Waiting for your answer"
+            box.answer = await NamePrompt.ask(conflicts, job: job)
+            center?.active?.progress.problem = nil
+            answered.signal()
+        }
+        answered.wait()
+        return box.answer
     }
 
     private func update(_ progress: TransferEngine.Progress) {
@@ -485,6 +509,11 @@ struct TransferAlert: Identifiable, Equatable {
             ? "“\((path as NSString).lastPathComponent)” failed: \(reason)"
             : "\(failed.count) items failed. The first was “\((path as NSString).lastPathComponent)”: \(reason)"
         return TransferAlert(id: job.id, title: "\(job.operation.noun) Failed", message: what)
+    }
+
+    static func question(_ job: TransferJob) -> TransferAlert {
+        TransferAlert(id: job.id, title: "Some Names Are Taken",
+                      message: "\(job.title) needs your answer. Open BetterFiles to continue.")
     }
 
     static func paused(_ job: TransferJob) -> TransferAlert {

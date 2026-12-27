@@ -75,6 +75,18 @@ enum RecentlyDeleted {
         return target
     }
 
+    /// Puts `new` in the place of `old`, which goes to Recently Deleted. If the
+    /// new one can't be put there, the old one comes back.
+    static func replace(_ old: URL, with new: URL, root: URL) throws {
+        let entry = FileManager.default.fileExists(atPath: old.path) ? try trash(old, root: root) : nil
+        do {
+            try FileService.coordinateMove(from: new, to: old)
+        } catch {
+            if let entry, !FileManager.default.fileExists(atPath: old.path) { _ = try? restore(entry, root: root) }
+            throw error
+        }
+    }
+
     static func deleteForever(_ entry: TrashEntry, root: URL) throws {
         let container = trashFolder(in: root).appendingPathComponent(entry.id.uuidString, isDirectory: true)
         try FileService.coordinateRemove(container)

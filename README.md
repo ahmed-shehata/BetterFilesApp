@@ -50,6 +50,7 @@ access to it until you remove it.
 **Copy and move**
 
 - [Verified copies](#verified-copy-and-move): every file is checked with SHA-256
+- Asks when a name is taken: replace, keep both or skip. Folders can be merged
 - Moves within the same storage are instant where iOS allows it
 - [Interrupted transfers resume](#keeps-going-in-the-background) where they left off, with a
   Live Activity on iOS 26 and later
@@ -84,7 +85,8 @@ each file BetterFiles:
 
 1. Checks there is enough free space for one copy
 2. Copies it while hashing the original (SHA-256), without ever overwriting
-   (name clashes get "name 2"). Copies to other storage go to a hidden file
+   (if you choose Replace, the old file stays until the new copy is verified, then
+   goes to Recently Deleted). Copies to other storage go to a hidden file
    first and get their real name only once complete
 3. Reads the copy back and compares hashes and size
 4. For moves, checks the original still has the same size and date, renames it
@@ -110,7 +112,9 @@ Uploads and downloads use the same queue, journal and Live Activity as copies.
 If the connection drops, BetterFiles reconnects and continues from where the
 file stopped, in both directions (or resends it if the server can't resume).
 If it can't get back in, an alert, or a notification when you're in another
-app, says so and the job waits to be resumed. Nothing is ever overwritten.
+app, says so and the job waits to be resumed. Files are only
+replaced if you say so, once the new one has fully arrived. A file replaced on a server
+can't be recovered.
 
 The screen stays awake during a transfer, so auto-lock doesn't cut it off. If iOS
 pauses the app after you lock the device or leave, the transfer continues by itself

@@ -30,6 +30,43 @@ enum AlertPresenter {
         return picked
     }
 
+    struct Option<Value> {
+        let title: String
+        let value: Value
+        var style: UIAlertAction.Style = .default
+        var isPreferred = false
+
+        init(_ title: String, _ value: Value, style: UIAlertAction.Style = .default, isPreferred: Bool = false) {
+            self.title = title
+            self.value = value
+            self.style = style
+            self.isPreferred = isPreferred
+        }
+    }
+
+    /// Asks a question that needs an answer. If something else closes the alert
+    /// (like the sheet under it going away), it's asked again.
+    static func choose<Value>(title: String, message: String, options: [Option<Value>]) async -> Value {
+        var picked: Value?
+        while true {
+            guard let top = topController() else {
+                try? await Task.sleep(for: .milliseconds(400))
+                continue
+            }
+            let alert = UIAlertController(title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
+            for option in options {
+                let action = UIAlertAction(title: option.title, style: option.style) { _ in picked = option.value }
+                alert.addAction(action)
+                if option.isPreferred { alert.preferredAction = action }
+            }
+            top.present(alert, animated: true)
+            repeat {
+                try? await Task.sleep(for: .milliseconds(200))
+            } while alert.presentingViewController != nil
+            if let picked { return picked }
+        }
+    }
+
     /// Shows the share sheet and returns once the user is done with it.
     static func share(_ files: [URL]) async {
         let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)

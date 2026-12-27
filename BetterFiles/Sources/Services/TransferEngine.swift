@@ -36,7 +36,17 @@ struct TransferItem: Codable, Identifiable, Hashable {
     var modifiedTime: Double?
     /// FTP uploads: part of this file may already be on the server.
     var started: Bool?
+    /// The user chose to replace the file at `destination`. The new one is
+    /// completed under a temporary name first, so the old one stays until then.
+    var replaces: Bool?
     var note: String?
+
+    var isReplacing: Bool { replaces == true }
+
+    /// Where a copy that replaces a file on this device is made.
+    var replacementURL: URL {
+        URL(fileURLWithPath: destination).deletingLastPathComponent().appendingPathComponent(".bf-replacing-\(id.uuidString)")
+    }
 }
 
 /// A copy or move of one or more items, journaled so it can resume after an
@@ -124,6 +134,7 @@ enum TransferError: LocalizedError {
     case sourceChanged
     case notEnoughSpace(needed: Int64, available: Int64)
     case missingSource
+    case replacementFailed
 
     var errorDescription: String? {
         switch self {
@@ -135,6 +146,8 @@ enum TransferError: LocalizedError {
             "Not enough free space: needs \(Format.size(needed)), \(Format.size(available)) available."
         case .missingSource:
             "The original is no longer there."
+        case .replacementFailed:
+            "The new copy didn't match the original, so nothing was replaced."
         }
     }
 }
@@ -166,6 +179,7 @@ enum TransferStore {
 
     static func discard(_ job: TransferJob) {
         job.items.filter { $0.state == .pending }.forEach { FTPEngine.removePartial($0, of: job) }
+        if !job.operation.isRemote { job.items.forEach(TransferEngine.removeReplacement) }
         try? FileManager.default.removeItem(at: jobs.appendingPathComponent("\(job.id.uuidString).json"))
     }
 
@@ -300,6 +314,9 @@ final class TransferEngine {
     /// Why a move is copying instead of renaming, shown on its receipt.
     private var copyReason: String?
 
+    /// Asks about names that are taken. Without it, both are kept.
+    var resolveNames: NameResolver?
+
     /// Test hooks (self-test only).
     var forceVerifiedCopy = false
     /// Self-test: treat every location as separate storage (no renames, streamed copies).
@@ -364,6 +381,7 @@ final class TransferEngine {
             } catch {
                 job.items[index].state = .failed
                 job.items[index].note = error.localizedDescription
+                Self.removeReplacement(job.items[index])
                 Logger.transfers.error("\(item.kind.rawValue, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             }
             try TransferStore.save(job)
@@ -408,7 +426,8 @@ final class TransferEngine {
             replacement += planTree(source, into: target)
         } else {
             let size = details.size ?? 0
-            replacement = [TransferItem(kind: .file, source: source.path, destination: target.path, size: size)]
+            replacement = [TransferItem(kind: .file, source: source.path, destination: target.path, size: size,
+                                        replaces: job.items[index].replaces)]
         }
         job.items.replaceSubrange(index...index, with: replacement)
         progress.filesTotal = job.fileCount
@@ -445,7 +464,9 @@ final class TransferEngine {
 
     private func plan() throws {
         let destinationFolder = URL(fileURLWithPath: job.destinationFolder, isDirectory: true)
-        let sameLocation = job.sourceRoot == job.destinationRoot && !forceVerifiedCopy
+        let choices = try chooseNames(in: destinationFolder)
+        job.sources.removeAll { choices[$0] == .skip }
+        guard !job.sources.isEmpty else { throw StoppedByUser() }
         var reserved = Set<String>()
         var items: [TransferItem] = []
 
@@ -456,28 +477,75 @@ final class TransferEngine {
                                           note: TransferError.missingSource.localizedDescription))
                 continue
             }
-            let details = FileDetails(of: source)
-            let isDirectory = details.isDirectory
-            if isDirectory, isInside(destinationFolder, source) {
+            if FileDetails(of: source).isDirectory, isInside(destinationFolder, source) {
                 throw FileServiceError.intoItself
             }
-            let target = FileService.uniqueURL(
-                for: source.lastPathComponent, in: destinationFolder, isDirectory: isDirectory,
-                suffix: job.operation == .duplicate ? "copy" : nil, reserved: reserved
-            )
-            reserved.insert(target.path)
-
-            if job.isMove && (sameLocation || copiesOnSameVolume(source, destinationFolder)) {
-                items.append(TransferItem(kind: .rename, source: path, destination: target.path))
-            } else if isDirectory {
-                items.append(TransferItem(kind: .directory, source: path, destination: target.path))
-                items.append(contentsOf: planTree(source, into: target))
-            } else {
-                let size = details.size ?? 0
-                items.append(TransferItem(kind: .file, source: path, destination: target.path, size: size))
-            }
+            items += try plan(source, in: destinationFolder, replacing: choices[path] == .replace, reserved: &reserved)
         }
         job.items = items
+    }
+
+    /// Asks about sources whose names are taken in the destination.
+    private func chooseNames(in folder: URL) throws -> [String: NameChoice] {
+        guard let resolveNames, job.operation != .duplicate else { return [:] }
+        let conflicts = job.sources.compactMap { path -> NameConflict? in
+            let source = URL(fileURLWithPath: path)
+            let target = folder.appendingPathComponent(source.lastPathComponent)
+            guard fm.fileExists(atPath: source.path), fm.fileExists(atPath: target.path), !touchesSources(target) else { return nil }
+            let old = FileDetails(current: target)
+            let new = FileDetails(current: source)
+            return NameConflict(source: path, name: source.lastPathComponent, kind: NameConflict.kind(new: source, old: target),
+                                oldSize: old.size, oldDate: old.modified, newSize: new.size, newDate: new.modified)
+        }
+        guard !conflicts.isEmpty else { return [:] }
+        guard let choices = resolveNames(conflicts) else { throw StoppedByUser() }
+        return choices
+    }
+
+    /// Whether replacing `target` would touch what's being copied, like when
+    /// copying a file into the folder it's already in.
+    private func touchesSources(_ target: URL) -> Bool {
+        job.sources.contains { path in
+            let source = URL(fileURLWithPath: path)
+            return isInside(source, target) || isInside(target, source)
+        }
+    }
+
+    /// The steps for one item and everything in it. With `replacing`, a file
+    /// takes the place of one with the same name and a folder is merged.
+    private func plan(_ source: URL, in folder: URL, replacing: Bool, reserved: inout Set<String>) throws -> [TransferItem] {
+        let details = FileDetails(of: source)
+        let isDirectory = details.isDirectory
+        let wanted = folder.appendingPathComponent(source.lastPathComponent, isDirectory: isDirectory)
+        var replaces: Bool?
+        if replacing, fm.fileExists(atPath: wanted.path), !reserved.contains(wanted.path), !touchesSources(wanted) {
+            switch NameConflict.kind(new: source, old: wanted) {
+            case .file: replaces = true
+            case .folder:
+                reserved.insert(wanted.path)
+                var items = [TransferItem(kind: .directory, source: source.path, destination: wanted.path)]
+                let children = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: FileDetails.keys)
+                for child in children.sorted(by: { $0.path < $1.path }) where !FileService.isInternal(child.lastPathComponent) {
+                    items += try plan(child, in: wanted, replacing: true, reserved: &reserved)
+                }
+                return items
+            case .different: break
+            }
+        }
+        let target = replaces == true ? wanted : FileService.uniqueURL(
+            for: source.lastPathComponent, in: folder, isDirectory: isDirectory,
+            suffix: job.operation == .duplicate ? "copy" : nil, reserved: reserved
+        )
+        reserved.insert(target.path)
+
+        let sameLocation = job.sourceRoot == job.destinationRoot && !forceVerifiedCopy
+        if job.isMove && (sameLocation || copiesOnSameVolume(source, folder)) {
+            return [TransferItem(kind: .rename, source: source.path, destination: target.path, replaces: replaces)]
+        }
+        if isDirectory {
+            return [TransferItem(kind: .directory, source: source.path, destination: target.path)] + planTree(source, into: target)
+        }
+        return [TransferItem(kind: .file, source: source.path, destination: target.path, size: details.size ?? 0, replaces: replaces)]
     }
 
     private func planTree(_ source: URL, into target: URL) -> [TransferItem] {
@@ -526,23 +594,32 @@ final class TransferEngine {
             return true
         }
         let sameLocation = job.sourceRoot == job.destinationRoot
+        let isReplacing = job.items[index].isReplacing
         do {
-            try FileService.coordinateMove(from: source, to: target)
+            if isReplacing {
+                try RecentlyDeleted.replace(target, with: source, root: URL(fileURLWithPath: job.destinationRoot))
+            } else {
+                try FileService.coordinateMove(from: source, to: target)
+            }
         } catch {
-            guard !sameLocation, fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path) else { throw error }
+            guard !sameLocation, fm.fileExists(atPath: source.path), isReplacing || !fm.fileExists(atPath: target.path) else { throw error }
             copyReason = "iOS refused an instant move (\(FileService.errorSummary(error)))"
             Logger.transfers.error("Instant move refused: \(String(describing: error), privacy: .public)")
             return false
         }
         guard fm.fileExists(atPath: target.path) else { throw TransferError.verificationFailed }
-        job.items[index].note = sameLocation ? "Moved within the same location" : "Moved instantly on the same storage"
+        job.items[index].note = (sameLocation ? "Moved within the same location" : "Moved instantly on the same storage")
+            + (isReplacing ? ". \(Self.replacedNote)" : "")
         job.items[index].state = .done
         return true
     }
 
     private func runFile(_ index: Int) throws {
         let source = URL(fileURLWithPath: job.items[index].source)
-        let target = URL(fileURLWithPath: job.items[index].destination)
+        let isReplacing = job.items[index].isReplacing
+        let place = URL(fileURLWithPath: job.items[index].destination)
+        // The old file stays where it is until the new one is complete.
+        let target = isReplacing ? job.items[index].replacementURL : place
 
         // Put back a source left mid-removal by an interruption.
         if let quarantine = job.items[index].quarantine {
@@ -560,7 +637,7 @@ final class TransferEngine {
         if job.isMove, !sameStorage, copyReason == nil, !forceVerifiedCopy, !treatAsOtherStorage {
             copyReason = FileService.storageDifference(source, target.deletingLastPathComponent())
         }
-        if job.items[index].state == .pending, job.isMove, !renameFellBack, sameStorage,
+        if job.items[index].state == .pending, job.isMove, !isReplacing, !renameFellBack, sameStorage,
            fm.fileExists(atPath: source.path), !fm.fileExists(atPath: target.path) {
             removeStalePartials(for: target)
             do {
@@ -587,7 +664,10 @@ final class TransferEngine {
                 // Left by an interrupted run. Keep it if it's already identical.
                 original = try hash(source)
                 let existing = try? FileHasher.coordinatedSHA256(of: target)
-                if existing != original {
+                if existing != original, isReplacing {
+                    try fm.removeItem(at: target)
+                    try copy(source, to: target, size: original.size)
+                } else if existing != original {
                     try RecentlyDeleted.trash(target, root: URL(fileURLWithPath: job.destinationRoot))
                     job.items[index].note = "Replaced an incomplete copy from an interrupted run (kept in Recently Deleted)"
                     try copy(source, to: target, size: original.size)
@@ -605,6 +685,7 @@ final class TransferEngine {
 
             let readBack = try hash(target)
             guard readBack == original else {
+                if isReplacing { throw TransferError.replacementFailed }
                 _ = try? RecentlyDeleted.trash(target, root: URL(fileURLWithPath: job.destinationRoot))
                 throw TransferError.verificationFailed
             }
@@ -616,10 +697,32 @@ final class TransferEngine {
             try hookAfterVerify?(job.items[index])
         }
 
+        if isReplacing { try putInPlace(index, target, at: place) }
         if job.isMove {
-            try removeVerifiedSource(index, source: source, target: target)
+            try removeVerifiedSource(index, source: source, target: place)
         }
         job.items[index].state = .done
+    }
+
+    private static let replacedNote = "The file it replaced is in Recently Deleted"
+
+    /// Swaps a verified copy in for the file it replaces.
+    private func putInPlace(_ index: Int, _ copy: URL, at place: URL) throws {
+        if fm.fileExists(atPath: copy.path) {
+            try RecentlyDeleted.replace(place, with: copy, root: URL(fileURLWithPath: job.destinationRoot))
+        } else {
+            // Swapped just before an interruption, or the copy is gone.
+            guard fm.fileExists(atPath: place.path),
+                  try FileHasher.coordinatedSHA256(of: place).hash == job.items[index].sha256 else { throw TransferError.replacementFailed }
+        }
+        job.items[index].note = [job.items[index].note, Self.replacedNote].compactMap { $0 }.joined(separator: ". ")
+    }
+
+    /// Removes an unfinished replacement. The original is still in its place:
+    /// a move only removes it after the swap.
+    static func removeReplacement(_ item: TransferItem) {
+        guard item.isReplacing, item.kind == .file, item.state != .done, !item.destination.isEmpty else { return }
+        try? FileManager.default.removeItem(at: item.replacementURL)
     }
 
     private func copy(_ source: URL, to target: URL, size: Int64) throws {
