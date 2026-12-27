@@ -65,6 +65,7 @@ enum SelfTest {
             ("keeps modification date", keepsDates),
             ("200 MB move with flat memory", largeFileMemory),
             ("FTP listings and addresses", ftpParsing),
+            ("copy needs its own size in free space", spaceCheck),
             ("copy, move and sizes when iOS gives no details", refusedDetails),
             ("instant move when iOS gives no details", refusedInstantMove),
             ("changed source is kept when iOS gives no details", refusedChangedSource),
@@ -211,6 +212,30 @@ enum SelfTest {
             try expect(made.failedCount == 0 && made.totalBytes > 2_900_000, "archive counted \(made.totalBytes)")
             return "\(expected.count) entries identical, \(copied.totalBytes) bytes counted"
         }
+    }
+
+    private static func spaceCheck() throws -> String {
+        let source = a.appendingPathComponent("big.bin")
+        let size: Int64 = 5_000_000
+        try Data(count: Int(size)).write(to: source)
+        for shared in [false, true] {
+            func run(free: Int64?) throws -> TransferJob {
+                let engine = TransferEngine(job: job(.copy, [source], to: b))
+                engine.treatAsOtherStorage = !shared
+                engine.freeSpace = { _ in free }
+                return try engine.run()
+            }
+            let enough = size + FileService.spareSpace
+            try expect(try run(free: enough).failedCount == 0, "refused with enough space")
+            try expect(try run(free: nil).failedCount == 0, "refused with unknown space")
+            let before = try fm.contentsOfDirectory(atPath: b.path)
+            let refused = try run(free: enough - 1)
+            try expect(refused.failedCount == 1, "copied without enough space")
+            try expect(try fm.contentsOfDirectory(atPath: b.path) == before, "left something behind")
+        }
+        let real = FileService.freeSpace(at: b)
+        try expect((real ?? 0) > 0, "no free space reported")
+        return "\(Format.size(real)) free here"
     }
 
     private static func refusedInstantMove() throws -> String {

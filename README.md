@@ -81,16 +81,18 @@ access to it until you remove it.
 Copies and moves between locations never trust the file system blindly. For
 each file BetterFiles:
 
-1. Hashes the original (SHA-256) and checks there is enough free space
-2. Copies it without ever overwriting (name clashes get "name 2")
+1. Checks there is enough free space for one copy
+2. Copies it while hashing the original (SHA-256), without ever overwriting
+   (name clashes get "name 2"). Copies to other storage go to a hidden file
+   first and get their real name only once complete
 3. Reads the copy back and compares hashes and size
-4. For moves, re-hashes the original, renames it aside, hashes it once more
-   and only then deletes it
+4. For moves, checks the original still has the same size and date, renames it
+   aside and only then deletes it
 
 Every step is journaled, so a transfer that is stopped, runs out of background
 time or is killed resumes where it left off. A partial copy left by a crash is
 replaced, never trusted. Each finished transfer leaves a receipt with every
-file's checksum in Activity. Moves inside one location are instant renames.
+file's checksum in Activity. Moves on the same storage are instant renames.
 
 ### Keeps going in the background
 

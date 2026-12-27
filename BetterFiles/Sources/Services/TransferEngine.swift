@@ -305,6 +305,7 @@ final class TransferEngine {
     /// Self-test: treat every location as separate storage (no renames, streamed copies).
     var treatAsOtherStorage = false
     var hookAfterCopy: ((URL) throws -> Void)?
+    var freeSpace: (URL) -> Int64? = FileService.freeSpace
     var hookAfterVerify: ((TransferItem) throws -> Void)?
 
     // Progress within the current file: every hash pass and the copy is a phase.
@@ -703,12 +704,9 @@ final class TransferEngine {
     }
 
     private func checkSpace(for size: Int64, at folder: URL) throws {
-        let needed = size * 3 + 32 * 1024 * 1024
-        guard let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-              let available = values.volumeAvailableCapacityForImportantUsage else { return }
-        if available < needed {
-            throw TransferError.notEnoughSpace(needed: needed, available: available)
-        }
+        // There's only ever one new copy: the hidden partial file becomes the real one.
+        guard size > 0, let available = freeSpace(folder), available < size + FileService.spareSpace else { return }
+        throw TransferError.notEnoughSpace(needed: size + FileService.spareSpace, available: available)
     }
 
     /// After a move, remove source folders that are now empty, deepest first.

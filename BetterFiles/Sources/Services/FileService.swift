@@ -283,6 +283,21 @@ enum FileService {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemNumber] as? Int
     }
 
+    /// Room kept free on top of what a copy needs.
+    static let spareSpace: Int64 = 32 * 1024 * 1024
+
+    /// Free space where `folder` is, or nil if it isn't known.
+    static func freeSpace(at folder: URL) -> Int64? {
+        let folder = URL(fileURLWithPath: folder.path, isDirectory: true)
+        // Counts what iOS can clear on its own storage, but is 0 on some external drives.
+        if let space = FileDetails.values(of: folder, [.volumeAvailableCapacityForImportantUsageKey])?
+            .volumeAvailableCapacityForImportantUsage, space > 0 { return space }
+        if let space = FileDetails.values(of: folder, [.volumeAvailableCapacityKey])?.volumeAvailableCapacity, space > 0 {
+            return Int64(space)
+        }
+        return nil
+    }
+
     /// Atomic rename within the same storage.
     static func coordinateMove(from source: URL, to target: URL) throws {
         let coordinator = NSFileCoordinator()

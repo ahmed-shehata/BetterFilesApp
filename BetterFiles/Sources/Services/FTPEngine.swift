@@ -318,10 +318,8 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
             return total + max(0, item.size - have)
         }
         let folder = URL(fileURLWithPath: job.destinationFolder, isDirectory: true)
-        guard needed > 0,
-              let available = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
-              available > 0, available < needed + 32 * 1024 * 1024 else { return }
-        throw TransferError.notEnoughSpace(needed: needed, available: available)
+        guard needed > 0, let available = FileService.freeSpace(at: folder), available < needed + FileService.spareSpace else { return }
+        throw TransferError.notEnoughSpace(needed: needed + FileService.spareSpace, available: available)
     }
 
     // MARK: - Download
