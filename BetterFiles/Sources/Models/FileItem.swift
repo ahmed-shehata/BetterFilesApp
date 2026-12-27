@@ -34,6 +34,9 @@ struct FileItem: Identifiable, Hashable {
     /// A folder that acts as one file, e.g. some Pages documents.
     var isPackage = false
 
+    /// Why iOS wouldn't give this item's size and dates, if it didn't.
+    var detailsProblem: String?
+
     var id: URL { url }
 
     var childCountLabel: String? {
@@ -125,7 +128,8 @@ extension FileItem {
 
         let values = try? url.resourceValues(forKeys: Set(Self.resourceKeys))
         // Treat packages (e.g. .pages, .key) as files, not folders.
-        let isDirectory = !isPlaceholder && (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+        let basics = BasicDetails(of: url, values: values)
+        let isDirectory = !isPlaceholder && basics.isDirectory && !(values?.isPackage ?? false)
 
         let cloud: CloudState
         if isPlaceholder {
@@ -144,14 +148,54 @@ extension FileItem {
         self.url = realURL
         self.name = name
         self.isDirectory = isDirectory
-        self.size = isPlaceholder ? FileService.placeholderSize(url) : values?.fileSize.map(Int64.init)
-        self.modified = values?.contentModificationDate
-        self.created = values?.creationDate
+        self.size = isPlaceholder ? FileService.placeholderSize(url) : basics.size
+        self.modified = basics.modified
+        self.created = basics.created
+        self.detailsProblem = basics.problem
         self.contentType = isPlaceholder
             ? UTType(filenameExtension: realURL.pathExtension)
-            : (values?.contentType ?? UTType(filenameExtension: realURL.pathExtension))
+            : (values?.contentType ?? (isDirectory ? .folder : UTType(filenameExtension: realURL.pathExtension)))
         self.isHidden = !isPlaceholder && ((values?.isHidden ?? false) || name.hasPrefix("."))
         self.cloud = cloud
         self.isPackage = !isPlaceholder && (values?.isDirectory ?? false) && (values?.isPackage ?? false)
+    }
+}
+
+/// Size, dates and kind. iOS refuses a whole request for details when it can't
+/// answer part of it, so this falls back to asking for less, then to the file system.
+private struct BasicDetails {
+    var isDirectory = false
+    var size: Int64?
+    var modified: Date?
+    var created: Date?
+    var problem: String?
+
+    init(of url: URL, values: URLResourceValues?) {
+        if let values { fill(from: values) }
+        if isComplete { return }
+        // A new URL, because the listed one remembers earlier answers.
+        let fresh = URL(fileURLWithPath: url.path)
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey]
+        if let values = try? fresh.resourceValues(forKeys: keys) { fill(from: values) }
+        if isComplete { return }
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            isDirectory = isDirectory || attributes[.type] as? FileAttributeType == .typeDirectory
+            if !isDirectory { size = size ?? (attributes[.size] as? NSNumber)?.int64Value }
+            modified = modified ?? attributes[.modificationDate] as? Date
+            created = created ?? attributes[.creationDate] as? Date
+        } catch {
+            let cause = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
+            problem = [error.localizedDescription, cause.map { "(\($0.localizedDescription), \($0.code))" }].compactMap { $0 }.joined(separator: " ")
+        }
+    }
+
+    private var isComplete: Bool { modified != nil && (isDirectory || size != nil) }
+
+    private mutating func fill(from values: URLResourceValues) {
+        isDirectory = isDirectory || values.isDirectory == true
+        size = size ?? values.fileSize.map(Int64.init)
+        modified = modified ?? values.contentModificationDate
+        created = created ?? values.creationDate
     }
 }

@@ -39,6 +39,10 @@ struct InfoView: View {
                     if item.cloud != .local {
                         LabeledContent("iCloud", value: cloudText)
                     }
+                } footer: {
+                    if let problem = item.detailsProblem {
+                        Text("iOS wouldn't give this file's details: \(problem)").textSelection(.enabled)
+                    }
                 }
 
                 if !item.isDirectory, !item.isPackage {
