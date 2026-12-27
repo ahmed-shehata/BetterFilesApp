@@ -41,7 +41,8 @@ access to it until you remove it.
 - Add any number of folders as locations, with an iPad layout that has a proper sidebar
 - List and grid views with thumbnails, item counts, sorting and hidden files
 - Swipeable full-screen gallery for photos and videos, with zoom and inline playback
-- Search inside a folder and all its subfolders
+- Search inside a folder and all its subfolders. File names are remembered on
+  your device, so later searches answer right away and only reread what changed
 - On My iPhone shows device storage with your app folders merged in. iOS only shares the
   app folders you pick, so a tip at the top helps you add them
 - iCloud aware: see what isn't downloaded, download on tap, remove downloads

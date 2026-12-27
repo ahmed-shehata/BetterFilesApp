@@ -87,7 +87,12 @@ struct RootView: View {
         }
         .task {
             // Reopen every saved location so interrupted transfers can resume.
-            store.locations.forEach { _ = store.url(for: $0) }
+            let urls = store.locations.map { store.url(for: $0) }
+            // Not while one is unavailable, e.g. an unplugged drive: its index is still wanted.
+            if !urls.contains(nil) {
+                let roots = urls.compactMap { $0 } + [store.appFolder]
+                Task.detached(priority: .utility) { SearchIndex.removeAll(except: roots) }
+            }
         }
         .fileImporter(isPresented: $picker.isPresented, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
             switch result {

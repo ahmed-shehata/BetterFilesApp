@@ -66,6 +66,7 @@ enum SelfTest {
             ("200 MB move with flat memory", largeFileMemory),
             ("FTP listings and addresses", ftpParsing),
             ("copy needs its own size in free space", spaceCheck),
+            ("search index follows changes", searchIndex),
             ("copy, move and sizes when iOS gives no details", refusedDetails),
             ("instant move when iOS gives no details", refusedInstantMove),
             ("changed source is kept when iOS gives no details", refusedChangedSource),
@@ -236,6 +237,38 @@ enum SelfTest {
         let real = FileService.freeSpace(at: b)
         try expect((real ?? 0) > 0, "no free space reported")
         return "\(Format.size(real)) free here"
+    }
+
+    private static func searchIndex() throws -> String {
+        defer { SearchIndex.remove(a) }
+        func search() -> FolderSearch.Update {
+            let done = DispatchSemaphore(value: 0)
+            var last = FolderSearch.Update()
+            let search = FolderSearch(root: a, includeHidden: false)
+            Task.detached {
+                for await update in search.results(for: "invoice") { last = update }
+                done.signal()
+            }
+            done.wait()
+            return last
+        }
+        func names(_ update: FolderSearch.Update) -> [String] { update.items.map(\.name).sorted() }
+
+        try write("1", a.appendingPathComponent("One/invoice 1.txt"))
+        try write("2", a.appendingPathComponent("Two/Deep/Invoice 2.txt"))
+        try write("3", a.appendingPathComponent("Two/other.txt"))
+        // Folders changed in the last moments are always read again.
+        Thread.sleep(forTimeInterval: 2.2)
+        let first = search()
+        try expect(names(first) == ["Invoice 2.txt", "invoice 1.txt"] && !first.startedFromSaved, "first: \(names(first))")
+        let again = search()
+        try expect(names(again) == names(first) && again.startedFromSaved && again.foldersRead == 0, "again: read \(again.foldersRead)")
+        try fm.removeItem(at: a.appendingPathComponent("One/invoice 1.txt"))
+        try fm.moveItem(at: a.appendingPathComponent("Two"), to: a.appendingPathComponent("Renamed"))
+        try write("4", a.appendingPathComponent("Renamed/invoice 4.txt"))
+        let changed = search()
+        try expect(names(changed) == ["Invoice 2.txt", "invoice 4.txt"], "after changes: \(names(changed))")
+        return "\(first.foldersChecked) folders, none read twice"
     }
 
     private static func refusedInstantMove() throws -> String {

@@ -89,7 +89,7 @@ struct FolderView: View {
             .navigationTitle(route.title)
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Search \(route.title) and subfolders")
-            .onChange(of: query) { model.search(query, includeHidden: showHidden) }
+            .onChange(of: query) { model.search(query, in: route.root, includeHidden: showHidden) }
             .onChange(of: transfers.revision) { refresh() }
             .toolbar { toolbar }
             .environment(\.editMode, $editMode)
@@ -97,7 +97,7 @@ struct FolderView: View {
                 model.onReadyToPreview = { previewURL = $0 }
                 await model.reload()
                 // Carries on after coming back from a result.
-                if isSearching { model.search(query, includeHidden: showHidden) }
+                if isSearching { model.search(query, in: route.root, includeHidden: showHidden) }
             }
             .onDisappear { model.stop() }
             .quickLookPreview($previewURL, in: previewURLs)
@@ -529,7 +529,7 @@ struct FolderView: View {
     private func refresh() {
         Task {
             await model.reload()
-            if isSearching { model.search(query, includeHidden: showHidden, rescan: true) }
+            if isSearching { model.search(query, in: route.root, includeHidden: showHidden, rescan: true) }
         }
     }
 
@@ -551,7 +551,8 @@ private struct SearchStatus: View {
         HStack(spacing: 10) {
             ProgressView()
             VStack(alignment: .leading, spacing: 2) {
-                Text(progress.isWaitingForCloud ? "Checking folders that are only in iCloud…" : "Searching…")
+                Text(progress.isWaitingForCloud ? "Checking folders that are only in iCloud…"
+                     : progress.startedFromSaved ? "Checking for changes…" : "Searching…")
                 if progress.foldersChecked > 0 {
                     Text("\(progress.foldersChecked.formatted()) \(progress.foldersChecked == 1 ? "folder" : "folders") checked")
                         .font(.caption.monospacedDigit())

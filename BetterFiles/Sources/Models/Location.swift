@@ -211,6 +211,7 @@ final class LocationStore {
     func remove(_ location: Location) {
         if let url = resolved.removeValue(forKey: location.id) {
             url.stopAccessingSecurityScopedResource()
+            SearchIndex.remove(url)
         }
         locations.removeAll { $0.id == location.id }
         needsName.removeAll { $0 == location.id }

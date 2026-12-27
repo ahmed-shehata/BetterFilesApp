@@ -64,8 +64,9 @@ final class FolderModel {
         }
     }
 
-    /// `rescan` looks at every folder again, after files have changed.
-    func search(_ query: String, includeHidden: Bool, rescan: Bool = false) {
+    /// `location` is the added folder this one is in; its saved index is used.
+    /// `rescan` checks every folder again, after files have changed.
+    func search(_ query: String, in location: URL, includeHidden: Bool, rescan: Bool = false) {
         searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || rescan || includeHidden != scanIncludesHidden {
@@ -82,7 +83,7 @@ final class FolderModel {
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            let scan = self.scan ?? FolderSearch(root: root, includeHidden: includeHidden)
+            let scan = self.scan ?? FolderSearch(root: root, location: location, includeHidden: includeHidden)
             self.scan = scan
             scanIncludesHidden = includeHidden
             for await update in scan.results(for: trimmed) {
