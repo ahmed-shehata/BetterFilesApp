@@ -399,13 +399,14 @@ final class TransferEngine {
     private func expandRename(at index: Int) {
         let source = URL(fileURLWithPath: job.items[index].source)
         let target = URL(fileURLWithPath: job.items[index].destination)
-        let isDirectory = (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        let details = FileDetails(of: source)
+        let isDirectory = details.isDirectory
         var replacement: [TransferItem]
         if isDirectory {
             replacement = [TransferItem(kind: .directory, source: source.path, destination: target.path)]
             replacement += planTree(source, into: target)
         } else {
-            let size = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+            let size = details.size ?? 0
             replacement = [TransferItem(kind: .file, source: source.path, destination: target.path, size: size)]
         }
         job.items.replaceSubrange(index...index, with: replacement)
@@ -454,7 +455,8 @@ final class TransferEngine {
                                           note: TransferError.missingSource.localizedDescription))
                 continue
             }
-            let isDirectory = (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            let details = FileDetails(of: source)
+            let isDirectory = details.isDirectory
             if isDirectory, isInside(destinationFolder, source) {
                 throw FileServiceError.intoItself
             }
@@ -470,7 +472,7 @@ final class TransferEngine {
                 items.append(TransferItem(kind: .directory, source: path, destination: target.path))
                 items.append(contentsOf: planTree(source, into: target))
             } else {
-                let size = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                let size = details.size ?? 0
                 items.append(TransferItem(kind: .file, source: path, destination: target.path, size: size))
             }
         }
@@ -480,7 +482,7 @@ final class TransferEngine {
     private func planTree(_ source: URL, into target: URL) -> [TransferItem] {
         let base = source.resolvingSymlinksInPath().standardizedFileURL.pathComponents.count
         var items: [TransferItem] = []
-        guard let enumerator = fm.enumerator(at: source, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey]) else {
+        guard let enumerator = fm.enumerator(at: source, includingPropertiesForKeys: FileDetails.keys) else {
             return items
         }
         while let child = enumerator.nextObject() as? URL {
@@ -490,12 +492,12 @@ final class TransferEngine {
             }
             let components = child.resolvingSymlinksInPath().standardizedFileURL.pathComponents.dropFirst(base)
             let destination = components.reduce(target) { $0.appendingPathComponent($1) }
-            let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
-            if values?.isDirectory == true {
+            let details = FileDetails(of: child)
+            if details.isDirectory {
                 items.append(TransferItem(kind: .directory, source: child.path, destination: destination.path))
             } else {
                 items.append(TransferItem(kind: .file, source: child.path, destination: destination.path,
-                                          size: Int64(values?.fileSize ?? 0)))
+                                          size: details.size ?? 0))
             }
         }
         return items
@@ -648,9 +650,7 @@ final class TransferEngine {
     }
 
     private func modificationDate(of url: URL) -> Date? {
-        var url = url
-        url.removeAllCachedResourceValues()
-        return try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        FileDetails(current: url).modified
     }
 
     /// Half-written copies left by a quit app, for this file only.
@@ -666,11 +666,9 @@ final class TransferEngine {
     /// The source still looks exactly as it did when it was copied.
     private func sourceUnchanged(_ source: URL, index: Int, expected: String) throws -> Bool {
         if let recorded = job.items[index].modifiedTime {
-            var url = source
-            url.removeAllCachedResourceValues()
-            let values = try url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            guard let now = values.contentModificationDate, let size = values.fileSize else { return false }
-            return Int64(size) == job.items[index].size
+            let details = FileDetails(current: source)
+            guard let now = details.modified, let size = details.size else { return false }
+            return size == job.items[index].size
                 && abs(now.timeIntervalSinceReferenceDate - recorded) < 0.000_001
         }
         // Journal from an older build: no date was recorded, so hash it.

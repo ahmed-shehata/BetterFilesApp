@@ -276,14 +276,14 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
             var isDirectory: ObjCBool = false
             let exists = fm.fileExists(atPath: url.path, isDirectory: &isDirectory)
             guard exists, isDirectory.boolValue else {
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                job.items.append(TransferItem(kind: .file, source: url.path, destination: path, size: Int64(values?.fileSize ?? 0),
-                                              modifiedTime: values?.contentModificationDate?.timeIntervalSinceReferenceDate))
+                let details = FileDetails(of: url)
+                job.items.append(TransferItem(kind: .file, source: url.path, destination: path, size: details.size ?? 0,
+                                              modifiedTime: details.modified?.timeIntervalSinceReferenceDate))
                 return
             }
             job.items.append(TransferItem(kind: .directory, source: url.path, destination: path))
             for child in try FileService.list(url).sorted(by: { $0.name < $1.name }) {
-                if (try? child.url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
+                if (try? fm.destinationOfSymbolicLink(atPath: child.url.path)) != nil { continue }
                 try add(child.url, to: FTPClient.join(path, child.name), depth: depth + 1)
             }
         }
@@ -416,9 +416,7 @@ final class FTPEngine: JobRunner, @unchecked Sendable {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let size = Int64(try file.seekToEnd())
-        var fresh = url
-        fresh.removeAllCachedResourceValues()
-        let modified = try? fresh.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let modified = FileDetails(current: url).modified
 
         // Something else may have taken this name since the job was planned.
         if job.items[index].started != true, try client.size(path) != nil {

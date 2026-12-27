@@ -46,13 +46,13 @@ enum FileService {
 
     /// The size of everything in a package. Nil for huge ones, which would hold up the listing.
     private static func packageSize(_ url: URL) -> Int64? {
-        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else { return nil }
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: FileDetails.keys) else { return nil }
         var total: Int64 = 0
         var count = 0
         while let child = enumerator.nextObject() as? URL {
             count += 1
             if count > 2000 { return nil }
-            total += Int64((try? child.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            total += FileDetails(of: child).size ?? 0
         }
         return total
     }
@@ -154,9 +154,9 @@ enum FileService {
         return results
     }
 
-    private static func folderSizeSync(_ url: URL, progress: (FolderSize) -> Void) -> FolderSize {
+    static func folderSizeSync(_ url: URL, progress: (FolderSize) -> Void) -> FolderSize {
         var size = FolderSize()
-        let keys: [URLResourceKey] = [.fileSizeKey, .isDirectoryKey, .ubiquitousItemDownloadingStatusKey]
+        let keys = FileDetails.keys + [.ubiquitousItemDownloadingStatusKey]
         guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: []) else {
             size.finished = true
             return size
@@ -177,12 +177,13 @@ enum FileService {
                 size.files += 1
                 size.cloudFiles += 1
             } else {
-                let values = try? child.resourceValues(forKeys: Set(keys))
-                if values?.isDirectory == true {
+                let values = FileDetails.values(of: child, Set(keys))
+                let details = FileDetails(of: child, values: values)
+                if details.isDirectory {
                     size.folders += 1
                     continue
                 }
-                let bytes = Int64(values?.fileSize ?? 0)
+                let bytes = details.size ?? 0
                 size.bytes += bytes
                 size.files += 1
                 if values?.ubiquitousItemDownloadingStatus == .notDownloaded {
@@ -247,16 +248,11 @@ enum FileService {
         if let error = coordinationError ?? bodyError { throw error }
     }
 
-    /// Whether two items are on the same storage, so one can be renamed onto
-    /// the other's folder instead of copied.
     /// Why two places don't count as the same storage, for receipts.
     static func storageDifference(_ a: URL, _ b: URL) -> String {
-        func volume(_ url: URL) -> Any? {
-            var url = url
-            url.removeAllCachedResourceValues()
-            return try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
+        if volume(a) == nil && device(a) == nil || volume(b) == nil && device(b) == nil {
+            return "iOS didn't say which storage these are on"
         }
-        if volume(a) == nil || volume(b) == nil { return "iOS didn't say which storage these are on" }
         return "they're on different storage"
     }
 
@@ -270,14 +266,21 @@ enum FileService {
         return text
     }
 
+    /// Whether two items are on the same storage, so one can be renamed onto
+    /// the other's folder instead of copied.
     static func sameVolume(_ a: URL, _ b: URL) -> Bool {
-        func volume(_ url: URL) -> NSObject? {
-            var url = url
-            url.removeAllCachedResourceValues()
-            return (try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier) as? NSObject
-        }
-        guard let first = volume(a), let second = volume(b) else { return false }
-        return first.isEqual(second)
+        if let first = volume(a), let second = volume(b) { return first.isEqual(second) }
+        guard let first = device(a), let second = device(b) else { return false }
+        return first == second
+    }
+
+    private static func volume(_ url: URL) -> NSObject? {
+        FileDetails.values(of: URL(fileURLWithPath: url.path), [.volumeIdentifierKey])?.volumeIdentifier as? NSObject
+    }
+
+    /// The file system's own number for the storage, when iOS won't say more.
+    private static func device(_ url: URL) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemNumber] as? Int
     }
 
     /// Atomic rename within the same storage.

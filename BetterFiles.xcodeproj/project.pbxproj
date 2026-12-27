@@ -18,6 +18,7 @@
 		2508DF62321F70C685A6DEFC /* TransferCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05AA27D4C5AFD35DF2D51840 /* TransferCenter.swift */; };
 		2B1679B3F7FEF54A34AE6970 /* BrowserSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17B11E515DE6FA85FD9F347 /* BrowserSettings.swift */; };
 		2DEDE25AA7BB3AE8CA202182 /* FileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D91A33101851D06D70244C7 /* FileService.swift */; };
+		2E9F1508591DA04589465A9A /* FileDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41D7780E4080C2E35BE2E975 /* FileDetails.swift */; };
 		402B5E266CCBA8883431FA00 /* TransferEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB98741AFED7B716B2BF544 /* TransferEngine.swift */; };
 		4C19F3483AA827C95F4FB39F /* ZipArchive in Frameworks */ = {isa = PBXBuildFile; productRef = EF986528DA3BAC957184F4FE /* ZipArchive */; };
 		53D833BF6C6A84A6846BE892 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A771747502021EBDC11D5047 /* Assets.xcassets */; };
@@ -86,6 +87,7 @@
 		2D91A33101851D06D70244C7 /* FileService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileService.swift; sourceTree = "<group>"; };
 		2EB90FD708839D4CF43D9AEF /* Thumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnails.swift; sourceTree = "<group>"; };
 		347C913AE9B8BCE014E74C90 /* DestinationPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPicker.swift; sourceTree = "<group>"; };
+		41D7780E4080C2E35BE2E975 /* FileDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDetails.swift; sourceTree = "<group>"; };
 		42FBCE2C6FB9E99CC990B4D2 /* InfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InfoView.swift; sourceTree = "<group>"; };
 		4654A880246300A189DFD6E0 /* PLzmaSDK */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PLzmaSDK; path = Packages/PLzmaSDK; sourceTree = SOURCE_ROOT; };
 		502EBAA2B781B3BF62A8D2CF /* ContinuedTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinuedTransfer.swift; sourceTree = "<group>"; };
@@ -162,6 +164,7 @@
 				64D0E74A5FE29118505940EE /* AlertPresenter.swift */,
 				5A81F8F7D3A54C79F229F03B /* ArchiveEngine.swift */,
 				502EBAA2B781B3BF62A8D2CF /* ContinuedTransfer.swift */,
+				41D7780E4080C2E35BE2E975 /* FileDetails.swift */,
 				ECB1153C518B5C10781E9E7E /* FileHasher.swift */,
 				2D91A33101851D06D70244C7 /* FileService.swift */,
 				EAF5C10FFBDAFAD0A799A1C4 /* FolderModel.swift */,
@@ -420,6 +423,7 @@
 				88AB17C2165512215007590E /* FTPClient.swift in Sources */,
 				C1C88674DE6347B0B568079A /* FTPEngine.swift in Sources */,
 				775BC64030908455D054E5D8 /* FTPServer.swift in Sources */,
+				2E9F1508591DA04589465A9A /* FileDetails.swift in Sources */,
 				61C08130C9736AB21FFB4BF0 /* FileHasher.swift in Sources */,
 				03869CA99C4D2E0FEFABB854 /* FileItem.swift in Sources */,
 				2DEDE25AA7BB3AE8CA202182 /* FileService.swift in Sources */,
@@ -547,7 +551,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.13.1;
+				MARKETING_VERSION = 0.13.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -634,7 +638,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.13.1;
+				MARKETING_VERSION = 0.13.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

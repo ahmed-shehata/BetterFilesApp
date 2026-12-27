@@ -24,14 +24,14 @@ enum RecentlyDeleted {
 
     @discardableResult
     static func trash(_ url: URL, root: URL) throws -> TrashEntry {
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        let details = FileDetails(of: url)
         let entry = TrashEntry(
             id: UUID(),
             name: url.lastPathComponent,
             originalFolder: relativePath(of: url.deletingLastPathComponent(), from: root) ?? "",
             deletedAt: Date(),
-            isDirectory: values?.isDirectory ?? false,
-            size: values?.fileSize.map(Int64.init)
+            isDirectory: details.isDirectory,
+            size: details.size
         )
         let container = trashFolder(in: root).appendingPathComponent(entry.id.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)

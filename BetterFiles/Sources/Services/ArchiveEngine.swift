@@ -239,7 +239,7 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
             // PLzmaSDK leaves the archive's own date at 1970.
             try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
         }
-        let size = (try? final.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        let size = fileSize(final)
         let digest = try? FileHasher.sha256(of: final)
         let fileWord = files.count == 1 ? "1 file" : "\(files.count) files"
         job.items.append(TransferItem(kind: .file, source: sources[0].path, destination: final.path, size: size,
@@ -321,7 +321,7 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
     }
 
     private func fileSize(_ url: URL) -> Int64 {
-        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        FileDetails(of: url).size ?? 0
     }
 
     private func writeZip(_ entries: [Entry], to url: URL) throws {
@@ -464,7 +464,7 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
         // One item comes out as itself; several go into a folder named after the archive.
         let placed: URL
         if top.count == 1, let only = top.first {
-            let isDirectory = (try? only.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            let isDirectory = FileDetails(of: only).isDirectory
             placed = FileService.uniqueURL(for: only.lastPathComponent, in: folder, isDirectory: isDirectory)
             try FileService.coordinateWrite(at: placed, options: .forReplacing) { target in
                 try fm.moveItem(at: only, to: target)
@@ -658,7 +658,7 @@ final class ArchiveEngine: JobRunner, @unchecked Sendable {
         guard let walker = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey]) else { return 0 }
         var count = 0
         while let url = walker.nextObject() as? URL {
-            if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { count += 1 }
+            if FileDetails.values(of: url, [.isRegularFileKey])?.isRegularFile ?? !FileDetails(of: url).isDirectory { count += 1 }
         }
         return count
     }

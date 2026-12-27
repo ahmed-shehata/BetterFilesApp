@@ -65,6 +65,9 @@ enum SelfTest {
             ("keeps modification date", keepsDates),
             ("200 MB move with flat memory", largeFileMemory),
             ("FTP listings and addresses", ftpParsing),
+            ("copy, move and sizes when iOS gives no details", refusedDetails),
+            ("instant move when iOS gives no details", refusedInstantMove),
+            ("changed source is kept when iOS gives no details", refusedChangedSource),
             ("zip round trip", { try archiveRoundTrip(.zip) }),
             ("7z round trip", { try archiveRoundTrip(.sevenZip) }),
             ("several items extract into a folder", severalItems),
@@ -174,6 +177,65 @@ enum SelfTest {
     }
 
     // MARK: - Cases
+
+    /// Runs `body` as if iOS refused every request for sizes, dates and kinds.
+    private static func refusingDetails<T>(_ body: () throws -> T) rethrows -> T {
+        FileDetails.refusesValues = true
+        defer { FileDetails.refusesValues = false }
+        return try body()
+    }
+
+    private static func refusedDetails() throws -> String {
+        let tree = a.appendingPathComponent("Tree", isDirectory: true)
+        try makeTree(tree)
+        let expected = try snapshot(tree)
+        return try refusingDetails {
+            let bytes: Int64 = 3_000_007
+            let size = FileService.folderSizeSync(a) { _ in }
+            try expect(size.bytes == bytes && size.files == 3 && size.folders == 4, "folder size \(size)")
+            let item = try FileService.list(a).first
+            try expect(item?.isDirectory == true && item?.modified != nil, "folder listed as \(String(describing: item))")
+
+            let copied = try engine(job(.copy, [tree], to: b)).run()
+            try expect(copied.failedCount == 0, "copy failed: \(copied.items.compactMap(\.note))")
+            try expect(copied.totalBytes == bytes, "copy counted \(copied.totalBytes)")
+            try expect(try snapshot(b.appendingPathComponent("Tree")) == expected, "copy differs")
+
+            let moved = try engine(job(.move, [tree], to: b)).run()
+            try expect(moved.failedCount == 0, "move failed: \(moved.items.compactMap(\.note))")
+            try expect(try snapshot(b.appendingPathComponent("Tree 2")) == expected, "move differs")
+            try expect(!fm.fileExists(atPath: tree.path), "source left behind")
+
+            try fm.moveItem(at: b.appendingPathComponent("Tree"), to: tree)
+            let made = try ArchiveEngine(job: archiveJob(.compress, [tree], format: .zip)).run()
+            try expect(made.failedCount == 0 && made.totalBytes > 2_900_000, "archive counted \(made.totalBytes)")
+            return "\(expected.count) entries identical, \(copied.totalBytes) bytes counted"
+        }
+    }
+
+    private static func refusedInstantMove() throws -> String {
+        let source = a.appendingPathComponent("one.txt")
+        try write("one", source)
+        return try refusingDetails {
+            let moved = try TransferEngine(job: job(.move, [source], to: b)).run()
+            try expect(moved.items.first?.kind == .rename && moved.failedCount == 0, "not instant: \(moved.items)")
+            try expect(read(b.appendingPathComponent("one.txt")) == "one", "missing")
+            return moved.items.first?.note ?? ""
+        }
+    }
+
+    private static func refusedChangedSource() throws -> String {
+        let source = a.appendingPathComponent("one.txt")
+        try write("before", source)
+        return try refusingDetails {
+            let engine = engine(job(.move, [source], to: b))
+            engine.hookAfterVerify = { _ in try write("edited", source) }
+            let moved = try engine.run()
+            try expect(moved.failedCount == 1, "edit not noticed")
+            try expect(read(source) == "edited", "edited source lost")
+            return moved.items.first?.note ?? ""
+        }
+    }
 
     private static func archiveRoundTrip(_ format: ArchiveFormat) throws -> String {
         let tree = a.appendingPathComponent("Tree", isDirectory: true)
