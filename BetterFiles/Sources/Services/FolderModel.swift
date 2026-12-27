@@ -10,7 +10,9 @@ final class FolderModel {
     let url: URL
     private(set) var items: [FileItem] = []
     private(set) var searchResults: [FileItem] = []
-    private(set) var isSearching = false
+    /// How far a running search is. Nil when it's finished.
+    private(set) var searchProgress: FolderSearch.Update?
+    var isSearching: Bool { searchProgress != nil }
     private(set) var hasLoaded = false
     var loadError: String?
 
@@ -20,6 +22,8 @@ final class FolderModel {
 
     private var pollTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var scan: FolderSearch?
+    private var scanIncludesHidden = false
     private var loadGeneration = 0
 
     init(url: URL) {
@@ -60,25 +64,37 @@ final class FolderModel {
         }
     }
 
-    func search(_ query: String, includeHidden: Bool) {
+    /// `rescan` looks at every folder again, after files have changed.
+    func search(_ query: String, includeHidden: Bool, rescan: Bool = false) {
         searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || rescan || includeHidden != scanIncludesHidden {
+            scan?.cancel()
+            scan = nil
+        }
         guard !trimmed.isEmpty else {
             searchResults = []
-            isSearching = false
+            searchProgress = nil
             return
         }
-        isSearching = true
+        if !rescan { searchProgress = FolderSearch.Update() }
         let root = url
         searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            let results = await FileService.search(trimmed, in: root, includeHidden: includeHidden)
-            guard !Task.isCancelled else { return }
-            searchResults = results
-            isSearching = false
+            let scan = self.scan ?? FolderSearch(root: root, includeHidden: includeHidden)
+            self.scan = scan
+            scanIncludesHidden = includeHidden
+            for await update in scan.results(for: trimmed) {
+                guard !Task.isCancelled else { return }
+                // After a rescan, keep showing the old results until the new ones are in.
+                if !rescan || update.isFinished { searchResults = update.items }
+                searchProgress = update.isFinished ? nil : update
+            }
         }
     }
+
+    deinit { scan?.cancel() }
 
     func download(_ item: FileItem, thenPreview: Bool) async throws {
         let target = item.url

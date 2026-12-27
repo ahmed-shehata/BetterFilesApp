@@ -113,6 +113,12 @@ extension FileItem {
         .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey,
     ]
 
+    /// The real name behind an older iCloud placeholder (`.name.icloud`), or nil if it isn't one.
+    static func placeholderName(_ name: String) -> String? {
+        guard name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > 8 else { return nil }
+        return String(name.dropFirst().dropLast(".icloud".count))
+    }
+
     /// Builds an item from a URL returned by a directory listing.
     init?(listingURL url: URL) {
         var name = url.lastPathComponent
@@ -120,8 +126,8 @@ extension FileItem {
         var isPlaceholder = false
 
         // Older iCloud Drive versions store undownloaded files as `.name.icloud`.
-        if name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > 8 {
-            name = String(name.dropFirst().dropLast(".icloud".count))
+        if let realName = Self.placeholderName(name) {
+            name = realName
             realURL = url.deletingLastPathComponent().appendingPathComponent(name)
             isPlaceholder = true
         }

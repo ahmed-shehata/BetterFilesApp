@@ -96,6 +96,8 @@ struct FolderView: View {
             .task {
                 model.onReadyToPreview = { previewURL = $0 }
                 await model.reload()
+                // Carries on after coming back from a result.
+                if isSearching { model.search(query, includeHidden: showHidden) }
             }
             .onDisappear { model.stop() }
             .quickLookPreview($previewURL, in: previewURLs)
@@ -233,12 +235,7 @@ struct FolderView: View {
 
     private func list(_ revealed: Set<URL>) -> some View {
         List(selection: $selection) {
-            if model.isSearching {
-                HStack {
-                    ProgressView()
-                    Text("Searching…").foregroundStyle(.secondary)
-                }
-            }
+            if let progress = model.searchProgress { SearchStatus(progress: progress).selectionDisabled() }
             if let onAddAppFolders, !isSearching, !isEditing {
                 AppFoldersHint(onAdd: onAddAppFolders)
                     .listRowSeparator(.hidden)
@@ -290,6 +287,7 @@ struct FolderView: View {
 
     private func grid(_ revealed: Set<URL>) -> some View {
         ScrollView {
+            if let progress = model.searchProgress { SearchStatus(progress: progress).padding([.horizontal, .top]) }
             if let onAddAppFolders, !isSearching {
                 AppFoldersHint(onAdd: onAddAppFolders)
                     .padding([.horizontal, .top])
@@ -531,7 +529,7 @@ struct FolderView: View {
     private func refresh() {
         Task {
             await model.reload()
-            if isSearching { model.search(query, includeHidden: showHidden) }
+            if isSearching { model.search(query, includeHidden: showHidden, rescan: true) }
         }
     }
 
@@ -542,5 +540,25 @@ struct FolderView: View {
 
     private func countLabel(_ count: Int) -> String {
         count == 1 ? "1 item" : "\(count) items"
+    }
+}
+
+/// Shows that a search is still going, and how far it got.
+private struct SearchStatus: View {
+    let progress: FolderSearch.Update
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(progress.isWaitingForCloud ? "Checking folders that are only in iCloud…" : "Searching…")
+                if progress.foldersChecked > 0 {
+                    Text("\(progress.foldersChecked.formatted()) \(progress.foldersChecked == 1 ? "folder" : "folders") checked")
+                        .font(.caption.monospacedDigit())
+                }
+            }
+            .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
     }
 }

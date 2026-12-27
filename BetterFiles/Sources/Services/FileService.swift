@@ -97,16 +97,6 @@ enum FileService {
         try FileManager.default.evictUbiquitousItem(at: url)
     }
 
-    /// Recursively searches for items whose name contains `query`.
-    static func search(_ query: String, in root: URL, includeHidden: Bool, limit: Int = 1000) async -> [FileItem] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return [] }
-        return await Task.detached(priority: .userInitiated) {
-            searchSync(needle, in: root, includeHidden: includeHidden, limit: limit)
-        }.value
-    }
-
-    /// Total size of a folder's contents. Undownloaded cloud files are skipped.
     /// A folder's total size, including iCloud files that aren't downloaded.
     struct FolderSize: Sendable {
         var bytes: Int64 = 0
@@ -127,31 +117,6 @@ enum FileService {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
-    }
-
-    private static func searchSync(_ needle: String, in root: URL, includeHidden: Bool, limit: Int) -> [FileItem] {
-        var results: [FileItem] = []
-        guard let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: FileItem.resourceKeys,
-            options: [.skipsPackageDescendants]
-        ) else { return results }
-        while let url = enumerator.nextObject() as? URL {
-            if Task.isCancelled || results.count >= limit { break }
-            if isInternal(url.lastPathComponent) {
-                enumerator.skipDescendants()
-                continue
-            }
-            guard let item = FileItem(listingURL: url) else { continue }
-            if item.isHidden && !includeHidden {
-                if item.isDirectory { enumerator.skipDescendants() }
-                continue
-            }
-            if item.name.localizedCaseInsensitiveContains(needle) {
-                results.append(item)
-            }
-        }
-        return results
     }
 
     static func folderSizeSync(_ url: URL, progress: (FolderSize) -> Void) -> FolderSize {
