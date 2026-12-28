@@ -18,8 +18,8 @@ private struct RenameRefused: Error {}
 
 /// Copies files to, from or between saved servers as a queued, resumable job.
 ///
-/// Between two servers, each file passes through this device's memory. On one
-/// server, moves are renames where possible.
+/// Between two servers, each file is stored on this device on the way if it
+/// fits, and otherwise passes through memory. On one server, moves are renames where possible.
 ///
 /// Moves delete an original only after checking, at that moment, that it's
 /// unchanged and that the copy has its exact size. If a server can't tell, the
@@ -46,6 +46,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
     private var lastReport = Date.distantPast
     private var samples: [(time: Date, bytes: Int64)] = []
     private var moved: Int64 = 0
+    private var step: (start: Double, share: Double) = (0, 1)
 
     /// Files can be unreadable while the device is locked. Set by the app.
     var isDeviceLocked: () -> Bool = { false }
@@ -834,39 +835,131 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         let item = job.items[index]
         let found = try look(item.source, source)
         guard found.exists else { throw TransferError.missingSource }
-        let path = try claimName(index, client)
 
-        // Continue only a copy this job started, of a file that hasn't changed since.
-        var offset: Int64 = 0
-        if item.started == true, let size = found.size, item.size == size, let have = try remoteSize(path, client), have <= size {
-            let modified = try source.list(RemotePath.parent(item.source)).first { $0.name == RemotePath.name(item.source) }?.modified
-            if modified?.timeIntervalSinceReferenceDate == item.modifiedTime { offset = have }
+        // Continue only with what this job copied before, if the file hasn't changed since.
+        let staged = Self.stagedCopy(of: item)
+        var have = (try? fm.attributesOfItem(atPath: staged.path)[.size] as? Int64) ?? 0
+        var isUnchanged = false
+        if have > 0 || item.started == true, let size = found.size, size == item.size {
+            let entry = try source.list(RemotePath.parent(item.source)).first { $0.name == RemotePath.name(item.source) }
+            isUnchanged = entry?.modified?.timeIntervalSinceReferenceDate == item.modifiedTime
+        }
+        if !isUnchanged || have > item.size {
+            try? fm.removeItem(at: staged)
+            have = 0
         }
         if let size = found.size { setSize(size, index) }
-        job.items[index].started = true
-        try save()
 
-        var total = offset
-        if found.size == nil || offset < found.size! || offset == 0 {
-            total = try pass(item.source, source, to: path, from: offset, size: found.size, client)
+        // One direction at a time is much faster over Wi-Fi than both at once.
+        if let size = found.size, size > 0, have == size || hasRoom(for: size - have) {
+            try fetch(index, source, to: staged, from: have, size: size)
+            let path = try claimName(index, client)
+            var offset: Int64 = 0
+            if isUnchanged, item.started == true, let there = try remoteSize(path, client), there <= size { offset = there }
+            job.items[index].started = true
+            try save()
+            setStep("Uploading", 0.5)
+            defer { setStep(nil, 0) }
+            let file = try FileHandle(forReadingFrom: staged)
+            defer { try? file.close() }
+            try sendAndCheck(file, path, from: offset, size: size, index, client)
+            try? fm.removeItem(at: staged)
+        } else {
+            // It doesn't fit on this device, so pass it straight through.
+            let path = try claimName(index, client)
+            var offset: Int64 = 0
+            if isUnchanged, item.started == true, let there = try remoteSize(path, client), there <= item.size { offset = there }
+            job.items[index].started = true
+            try save()
+            try passAndCheck(index, source, to: path, from: offset, size: found.size, client)
         }
-        if let size = found.size, total < size { throw RemoteError.connectionLost }
+        if let time = item.modifiedTime { try? client.setModified(job.items[index].isReplacing ? Self.replacementPath(for: item) : job.items[index].destination, Date(timeIntervalSinceReferenceDate: time)) }
+    }
+
+    /// Where a file waits on this device between two servers.
+    private static func stagedCopy(of item: TransferItem) -> URL {
+        TransferStore.support.appendingPathComponent("Between Servers", isDirectory: true).appendingPathComponent(item.id.uuidString)
+    }
+
+    /// Self-test: act as if this device is full.
+    var neverStages = false
+
+    private func hasRoom(for size: Int64) -> Bool {
+        guard !neverStages, let free = FileService.freeSpace(at: TransferStore.support) else { return false }
+        // Never fill the device up for this.
+        return free > size + 512 * 1024 * 1024
+    }
+
+    private func fetch(_ index: Int, _ source: RemoteClient, to staged: URL, from offset: Int64, size: Int64) throws {
+        guard offset < size else { return }
+        var folder = staged.deletingLastPathComponent()
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        if !fm.fileExists(atPath: staged.path) {
+            // Stays writable after the device locks.
+            guard fm.createFile(atPath: staged.path, contents: nil,
+                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        let file = try FileHandle(forWritingTo: staged)
+        defer { try? file.close() }
+        setStep("Downloading", 0)
+        defer { setStep(nil, 0) }
+        var position = offset
+        try source.download(job.items[index].source, from: offset) { begin in
+            try file.truncate(atOffset: UInt64(begin))
+            try file.seek(toOffset: UInt64(begin))
+            position = begin
+        } chunk: { bytes in
+            try file.write(contentsOf: bytes)
+            position += Int64(bytes.count)
+            advance(Int64(bytes.count), at: position, of: size)
+        }
+        if position < size { throw RemoteError.connectionLost }
+        guard position == size else { throw RemoteError.sizeMismatch(expected: size, actual: position) }
+    }
+
+    /// Uploads an open file and checks that all of it arrived.
+    private func sendAndCheck(_ file: FileHandle, _ path: String, from offset: Int64, size: Int64, _ index: Int, _ client: RemoteClient) throws {
+        if offset < size || size == 0 {
+            try stream(file, path, from: offset, size: size, client)
+        }
+        var remote = try remoteSize(path, client)
+        if let first = remote, first != size, offset > 0 {
+            // The server says it can resume but didn't do it properly. Send it whole.
+            try stream(file, path, from: 0, size: size, client)
+            remote = try remoteSize(path, client)
+        }
+        if let remote {
+            guard remote == size else { throw RemoteError.sizeMismatch(expected: size, actual: remote) }
+        } else {
+            job.items[index].note = "The server didn't give a size, so this copy couldn't be checked."
+        }
+    }
+
+    private func passAndCheck(_ index: Int, _ source: RemoteClient, to path: String, from offset: Int64, size: Int64?, _ client: RemoteClient) throws {
+        let from = job.items[index].source
+        var total = offset
+        if size == nil || offset < size! || offset == 0 {
+            total = try pass(from, source, to: path, from: offset, size: size, client)
+        }
+        if let size, total < size { throw RemoteError.connectionLost }
         var arrived = try remoteSize(path, client)
         if let first = arrived, first != total, offset > 0 {
             // The server says it can resume but didn't do it properly. Send it whole.
-            total = try pass(item.source, connectedSource(), to: path, from: 0, size: found.size, client)
+            total = try pass(from, connectedSource(), to: path, from: 0, size: size, client)
             arrived = try remoteSize(path, client)
         }
         if let arrived {
-            guard arrived == total, arrived == found.size ?? arrived else {
-                throw RemoteError.sizeMismatch(expected: found.size ?? total, actual: arrived)
+            guard arrived == total, arrived == size ?? arrived else {
+                throw RemoteError.sizeMismatch(expected: size ?? total, actual: arrived)
             }
         }
-        if found.size == nil { setSize(total, index) }
-        if arrived == nil || found.size == nil {
+        if size == nil { setSize(total, index) }
+        if arrived == nil || size == nil {
             job.items[index].note = "The server didn't give a size, so this copy couldn't be checked."
         }
-        if let time = item.modifiedTime { try? client.setModified(path, Date(timeIntervalSinceReferenceDate: time)) }
     }
 
     /// Downloads and uploads at the same time. Returns how long the copy is now.
@@ -930,7 +1023,9 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
 
     /// Removes a half-finished download that won't be resumed.
     static func removePartial(_ item: TransferItem, of job: TransferJob) {
-        guard job.operation == .download, item.kind == .file, !item.destination.isEmpty else { return }
+        guard item.kind == .file, !item.destination.isEmpty else { return }
+        if job.operation == .relay { try? FileManager.default.removeItem(at: stagedCopy(of: item)) }
+        guard job.operation == .download else { return }
         try? FileManager.default.removeItem(at: partial(for: item))
     }
 
@@ -1037,20 +1132,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         job.items[index].started = true
         try save()
 
-        if offset < size || size == 0 {
-            try stream(file, path, from: offset, size: size, client)
-        }
-        var remote = try remoteSize(path, client)
-        if let first = remote, first != size, offset > 0 {
-            // The server says it can resume but didn't do it properly. Send it whole.
-            try stream(file, path, from: 0, size: size, client)
-            remote = try remoteSize(path, client)
-        }
-        if let remote {
-            guard remote == size else { throw RemoteError.sizeMismatch(expected: size, actual: remote) }
-        } else {
-            job.items[index].note = "The server didn't give a size, so this copy couldn't be checked."
-        }
+        try sendAndCheck(file, path, from: offset, size: size, index, client)
         if let modified { try? client.setModified(path, modified) }
     }
 
@@ -1148,8 +1230,18 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
 
     private func advance(_ count: Int64, at position: Int64, of size: Int64?) {
         moved += count
-        if let size, size > 0 { progress.currentFraction = min(1, Double(position) / Double(size)) }
+        if let size, size > 0 { progress.currentFraction = step.start + step.share * min(1, Double(position) / Double(size)) }
         report(force: false)
+    }
+
+    /// Files that wait on this device are downloaded, then uploaded. Each step
+    /// is half of the file's progress.
+    private func setStep(_ verb: String?, _ start: Double) {
+        step = verb == nil ? (0, 1) : (start, 0.5)
+        progress.passes = verb == nil ? 1 : 2
+        progress.verb = verb ?? (job.isMove ? "Moving" : "Copying")
+        samples = []
+        report(force: true)
     }
 
     private func report(force: Bool) {

@@ -304,6 +304,8 @@ final class TransferEngine {
         var verb = "Verifying"
         /// Current speed, for transfers over a network.
         var bytesPerSecond: Double?
+        /// How many times each byte crosses the network: 2 if it's downloaded and then uploaded.
+        var passes: Double = 1
         /// Something the user should know while the job keeps trying.
         var problem: String?
 

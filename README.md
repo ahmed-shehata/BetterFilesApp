@@ -129,7 +129,8 @@ The screen stays awake during a transfer, so auto-lock doesn't cut it off. If iO
 pauses the app after you lock the device or leave, the transfer continues by itself
 when you come back.
 
-Copies between two servers pass through your device without being stored on it. Moves within
+Copies between two servers are downloaded to your device one file at a time, uploaded, and then
+removed from it. A file that doesn't fit is passed straight through instead, which is slower. Moves within
 one server are renames, so they're instant where the server allows it. Other moves delete each
 original only after checking that its copy arrived with exactly the same size. If a server
 doesn't give sizes, the original stays.
