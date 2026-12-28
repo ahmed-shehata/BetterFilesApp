@@ -24,6 +24,8 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
     private var features: Set<String> = []
     private var encoding: String.Encoding = .utf8
     private(set) var lastUsed = Date.distantPast
+    /// Why the system closed the last connection, for the transfer log.
+    private(set) var lastErrno: Int32?
     /// The folder the server puts us in after logging in.
     private(set) var homePath = "/"
 
@@ -43,6 +45,7 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
 
     func connect() throws {
         disconnect()
+        lastErrno = nil
         // While iOS shows its "local network" question, connections fail as
         // unreachable. Give the user a moment to answer it.
         let deadline = Date().addingTimeInterval(8)
@@ -235,6 +238,7 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
                     } else if errno == EAGAIN || errno == EWOULDBLOCK {
                         try wait(fd, for: Int16(POLLOUT), timeout: 60)
                     } else if errno != EINTR {
+                        lastErrno = errno
                         // The server closed the data connection. Its reply says why (e.g. disk full).
                         closeData()
                         if let reply = try? readReply(timeout: 5), reply.code >= 400 { throw RemoteError.refused(reply.code, reply.text) }
@@ -276,6 +280,7 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
                 } else if errno == EAGAIN || errno == EWOULDBLOCK {
                     try wait(fd, for: Int16(POLLIN), timeout: 60)
                 } else if errno != EINTR {
+                    lastErrno = errno
                     throw RemoteError.connectionLost
                 }
             }

@@ -37,6 +37,13 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
     /// Files can be unreadable while the device is locked. Set by the app.
     var isDeviceLocked: () -> Bool = { false }
 
+    /// Off screen, nobody can tap Resume, so it keeps trying for longer. Set by the app.
+    var isInBackground: () -> Bool = { false }
+    /// How long to keep trying off screen without moving any data.
+    var backgroundPatience: TimeInterval = 15 * 60
+    /// Notes for the transfer log.
+    var log: (String) -> Void = { _ in }
+
     /// Asks about names that are taken. Without it, both are kept.
     var resolveNames: NameResolver?
     /// Kept so a dropped connection while planning doesn't ask again.
@@ -166,6 +173,8 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         var failures = 0
         var drops = 0
         var refusals = 0
+        var waits = 0
+        var lastMoved = Date()
         while true {
             let before = moved
             do {
@@ -182,8 +191,22 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
                 //
                 // Stopping also breaks the connection; that isn't a drop.
                 try checkAborted()
+                let old = lock.withLock { client }
+                log("Connection lost: \(error.kind)\((old as? FTPClient)?.lastErrno.map { ", errno \($0)" } ?? ""), \(moved - before) bytes since the last one")
+                old?.disconnect()
+                if moved > before { lastMoved = Date() }
+                if isInBackground(), Date().timeIntervalSince(lastMoved) < backgroundPatience, moved == before || drops < 20 {
+                    // Wi-Fi can rest for a while when the screen goes off. These
+                    // tries don't count, so it gets the usual ones once it's back.
+                    if moved > before { drops += 1 }
+                    drops = max(drops, 1)
+                    waits = moved > before ? 1 : waits + 1
+                    failures = 0
+                    try pause("Waiting for the connection…", for: min(retryDelay * Double(waits), 10))
+                    continue
+                }
                 drops += 1
-                lock.withLock { client }?.disconnect()
+                waits = 0
                 failures = moved > before ? 1 : failures + 1
                 // Nothing copied yet and it can't be reached: say so now.
                 // The total is capped too, for servers that can't resume and

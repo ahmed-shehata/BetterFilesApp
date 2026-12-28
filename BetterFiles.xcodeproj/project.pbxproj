@@ -55,6 +55,7 @@
 		DF7412BC3444EAF2FE77683C /* RemoteShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29A6E834603BA9A4F5015833 /* RemoteShareView.swift */; };
 		E3E73764AE93C1B98E1F76E6 /* ItemViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92731DD78691A4E0E35EBE3F /* ItemViews.swift */; };
 		E6FC73C0B05BE59FA9CC89E6 /* Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00501B1F654ACAC97DC7EAD /* Location.swift */; };
+		E930B13596EE768030B34BBE /* TransferLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803B36C4B08D1C1E3E2AC360 /* TransferLog.swift */; };
 		F1547C03CA43C70301042CFC /* SelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29276B8D4E1DF6B0EF8B77FA /* SelfTest.swift */; };
 		F7755F4D9B6571EAED59AE03 /* RecentlyDeleted.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBC565CD8230D7DAB28F7F32 /* RecentlyDeleted.swift */; };
 		FE4E1E8EA7C0D4B33C821AEB /* ContinuedTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502EBAA2B781B3BF62A8D2CF /* ContinuedTransfer.swift */; };
@@ -116,6 +117,7 @@
 		700AC5DCFD2D1379F9520FB4 /* CUnrar */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CUnrar; path = Packages/CUnrar; sourceTree = SOURCE_ROOT; };
 		70679D902888F9A83BA8FC64 /* BetterFiles.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BetterFiles.entitlements; sourceTree = "<group>"; };
 		77A1BF139A32D6C92DD84C87 /* BetterFiles.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BetterFiles.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		803B36C4B08D1C1E3E2AC360 /* TransferLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferLog.swift; sourceTree = "<group>"; };
 		8B57121DC2912AD4822EC16E /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		92731DD78691A4E0E35EBE3F /* ItemViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemViews.swift; sourceTree = "<group>"; };
 		984CB7CEFE3DFE5B2F482282 /* TemporaryDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryDownload.swift; sourceTree = "<group>"; };
@@ -197,6 +199,7 @@
 				2EB90FD708839D4CF43D9AEF /* Thumbnails.swift */,
 				05AA27D4C5AFD35DF2D51840 /* TransferCenter.swift */,
 				FFB98741AFED7B716B2BF544 /* TransferEngine.swift */,
+				803B36C4B08D1C1E3E2AC360 /* TransferLog.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -479,6 +482,7 @@
 				680CAD778C2A6812FF4510D3 /* Thumbnails.swift in Sources */,
 				2508DF62321F70C685A6DEFC /* TransferCenter.swift in Sources */,
 				402B5E266CCBA8883431FA00 /* TransferEngine.swift in Sources */,
+				E930B13596EE768030B34BBE /* TransferLog.swift in Sources */,
 				06C12125AD87455CB84F1285 /* TransferViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -581,7 +585,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.16.1;
+				MARKETING_VERSION = 0.17.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -668,7 +672,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.16.1;
+				MARKETING_VERSION = 0.17.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

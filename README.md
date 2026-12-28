@@ -51,6 +51,7 @@ until you remove it. Connect to a Mac, PC, NAS or FTP server and use it the same
 
 - [Verified copies](#verified-copy-and-move): every file is checked with SHA-256
 - Asks when a name is taken: replace, keep both or skip. Folders can be merged
+- Make a new folder while choosing where to copy or move, here or on a server
 - Moves within the same storage are instant where iOS allows it
 - [Interrupted transfers resume](#keeps-going-in-the-background) where they left off, with a
   Live Activity on iOS 26 and later

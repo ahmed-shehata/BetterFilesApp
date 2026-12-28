@@ -211,6 +211,12 @@ struct ActivityView: View {
             }
         }
         .navigationTitle("Activity")
+        .toolbar {
+            if TransferLog.exists {
+                ShareLink("Share Transfer Log", item: TransferLog.url)
+                    .accessibilityIdentifier("shareTransferLog")
+            }
+        }
         .task(id: transfers.revision) {
             receipts = await Task.detached { TransferStore.allReceipts() }.value
         }

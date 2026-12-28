@@ -16,9 +16,10 @@ struct DestinationPicker: View {
     @Environment(LocationStore.self) private var store
     @Environment(RemoteServerStore.self) private var servers
     @Environment(\.dismiss) private var dismiss
+    @State private var path = NavigationPath()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if showsRecents { recents }
                 if !store.locations.isEmpty {
@@ -61,13 +62,14 @@ struct DestinationPicker: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: FolderRoute.self) { route in
-                DestinationFolderView(route: route, actionTitle: actionTitle, excluded: excluded) { url in
+                DestinationFolderView(route: route, actionTitle: actionTitle, excluded: excluded,
+                                      onCreate: { path.append($0) }) { url in
                     pick(url, route.root)
                 }
             }
             .navigationDestination(for: RemoteRoute.self) { route in
-                RemoteDestinationView(route: route, actionTitle: actionTitle) { path in
-                    pick(route.server, path)
+                RemoteDestinationView(route: route, actionTitle: actionTitle, onCreate: { path.append($0) }) { folder in
+                    pick(route.server, folder)
                 }
             }
             .toolbar {
@@ -129,6 +131,8 @@ private struct DestinationFolderView: View {
     let route: FolderRoute
     let actionTitle: String
     let excluded: Set<URL>
+    /// Opens a folder that was just made.
+    let onCreate: (FolderRoute) -> Void
     let onPick: (URL) -> Void
 
     @State private var folders: [FileItem]?
@@ -156,6 +160,13 @@ private struct DestinationFolderView: View {
                     .disabled(excluded.contains(route.url))
             }
         }
+        .newFolderButton(isEnabled: folders != nil && !excluded.contains(route.url), taken: (folders ?? []).map(\.name)) { name in
+            let folder = route.url
+            let made = try await Task.detached(priority: .userInitiated) {
+                try FileService.createFolder(named: name, in: folder)
+            }.value
+            onCreate(FolderRoute(url: made, title: made.lastPathComponent, root: route.root))
+        }
         .task {
             let folder = route.url
             let items = await Task.detached(priority: .userInitiated) {
@@ -164,6 +175,75 @@ private struct DestinationFolderView: View {
             folders = items
                 .filter { $0.isDirectory && !$0.isHidden }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
+}
+
+extension View {
+    /// A New Folder button for picking a destination. `create` makes the
+    /// folder and opens it, so the next tap can save there. `taken` are the
+    /// names of the folders already here.
+    func newFolderButton(isEnabled: Bool, taken: [String], create: @escaping (String) async throws -> Void) -> some View {
+        modifier(NewFolderButton(isEnabled: isEnabled, taken: taken, create: create))
+    }
+}
+
+private struct NewFolderButton: ViewModifier {
+    let isEnabled: Bool
+    let taken: [String]
+    let create: (String) async throws -> Void
+
+    @State private var isNaming = false
+    @State private var name = ""
+    @State private var isCreating = false
+    @State private var problem: String?
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(isCreating)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    if isCreating {
+                        ProgressView()
+                    } else {
+                        Button("New Folder", systemImage: "folder.badge.plus") {
+                            name = ""
+                            isNaming = true
+                        }
+                        .disabled(!isEnabled)
+                        .accessibilityIdentifier("newDestinationFolder")
+                    }
+                }
+            }
+            .alert("New Folder", isPresented: $isNaming) {
+                TextField("Name", text: $name)
+                    .accessibilityIdentifier("newDestinationFolderName")
+                Button("Cancel", role: .cancel) {}
+                Button("Create") { start() }
+            }
+            .alert("Couldn't Create Folder", isPresented: isPresented($problem)) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(problem ?? "")
+            }
+    }
+
+    private func start() {
+        let wanted: String
+        do {
+            wanted = try FileService.validated(name)
+        } catch {
+            problem = error.localizedDescription
+            return
+        }
+        if let same = taken.first(where: { $0.caseInsensitiveCompare(wanted) == .orderedSame }) {
+            problem = "“\(same)” already exists in this folder."
+            return
+        }
+        isCreating = true
+        Task {
+            do { try await create(wanted) } catch { problem = error.localizedDescription }
+            isCreating = false
         }
     }
 }

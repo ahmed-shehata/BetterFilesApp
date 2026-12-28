@@ -133,6 +133,19 @@ enum RemoteError: LocalizedError {
         if case .refused(let code, _) = self { (400..<500).contains(code) && code != 452 && !isConnectionLoss } else { false }
     }
 
+    /// For the transfer log: what happened, without any names.
+    var kind: String {
+        switch self {
+        case .cannotConnect: "can't connect"
+        case .unreachable: "unreachable"
+        case .timedOut: "timed out"
+        case .connectionLost: "closed"
+        case .refused(let code, _): "server said \(code)"
+        case .loginFailed: "login refused"
+        default: "other"
+        }
+    }
+
     /// Worth reconnecting and carrying on, as opposed to an answer from the server.
     var isConnectionLoss: Bool {
         switch self {

@@ -645,6 +645,8 @@ private struct RemoteRow: View {
 struct RemoteDestinationView: View {
     let route: RemoteRoute
     let actionTitle: String
+    /// Opens a folder that was just made.
+    let onCreate: (RemoteRoute) -> Void
     let onPick: (String) -> Void
 
     @Environment(RemoteServerStore.self) private var servers
@@ -681,6 +683,11 @@ struct RemoteDestinationView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(path == nil || route.server.isListOfShares(path ?? "/"))
             }
+        }
+        .newFolderButton(isEnabled: path != nil && !route.server.isListOfShares(path ?? "/"), taken: folders) { name in
+            let target = RemotePath.join(path ?? "/", name)
+            try await servers.session(for: route.server).run { try $0.makeFolder(target) }
+            onCreate(RemoteRoute(server: route.server, path: target, title: name))
         }
         .task { await load() }
     }

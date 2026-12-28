@@ -50,9 +50,17 @@ final class TransferCenter {
         // Back in the app with a job still going: cover the next trip to the background too.
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.logProgress("App on screen")
                 self?.renewBackgroundExecution()
                 self?.resumeAfterBackground()
                 self?.checkShared()
+            }
+        }
+        for (name, text) in [(UIApplication.didEnterBackgroundNotification, "App off screen"),
+                             (UIApplication.protectedDataWillBecomeUnavailableNotification, "Device locked"),
+                             (UIApplication.protectedDataDidBecomeAvailableNotification, "Device unlocked")] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.logProgress(text) }
             }
         }
     }
@@ -293,6 +301,12 @@ final class TransferCenter {
         }
     }
 
+    /// Only while something is running.
+    private func logProgress(_ text: String) {
+        guard let active else { return }
+        TransferLog.add("\(text), \(Int(active.progress.overallFraction * 100))% done")
+    }
+
     private func finish(job: TransferJob, result: TransferJob?) {
         if result != nil { passwords[job.id] = nil }
         if let result {
@@ -309,11 +323,15 @@ final class TransferCenter {
         } else if let saved = TransferStore.unfinished().first(where: { $0.id == job.id }) {
             interrupted.append(saved)
         }
+        logProgress(result.map { "Finished with \($0.failedCount) failed" } ?? (resumeWhenActive.contains(job.id) ? "Paused" : "Stopped"))
         active = nil
         work = nil
         revision += 1
         checkShared()
-        endBackgroundExecution(result: result)
+        // One background task covers the whole queue.
+        if queue.isEmpty || !continueBackgroundExecution(with: queue[0]) {
+            endBackgroundExecution(result: result, isPaused: resumeWhenActive.contains(job.id))
+        }
         pump()
         if work == nil { UIApplication.shared.isIdleTimerDisabled = false }
         resumeAfterBackground()
@@ -341,6 +359,10 @@ final class TransferCenter {
     private nonisolated static func remoteEngine(_ job: TransferJob, _ center: TransferCenter?, _ report: @escaping (TransferEngine.Progress) -> Void) -> RemoteEngine {
         let engine = RemoteEngine(job: job, onProgress: report)
         engine.resolveNames = { [weak center] in askAboutNames($0, job, center) }
+        engine.isInBackground = {
+            DispatchQueue.main.sync { UIApplication.shared.applicationState == .background }
+        }
+        engine.log = { TransferLog.add($0) }
         engine.isDeviceLocked = {
             DispatchQueue.main.sync { !UIApplication.shared.isProtectedDataAvailable }
         }
@@ -381,6 +403,8 @@ final class TransferCenter {
     /// the app is simply suspended mid-job and carries on when reopened.
     /// If iOS quits the app instead, the journal resumes it on next launch.
     private func beginBackgroundExecution(for job: TransferJob) {
+        guard continued == nil, backgroundTask == .invalid else { return }
+        TransferLog.add("\(job.operation.noun) running. \(TransferLog.system)")
         if #available(iOS 26.0, *),
            let task = ContinuedTransfer.begin(for: job, onExpire: { [weak self] in
                Task { @MainActor in self?.backgroundTimeEnded() }
@@ -399,6 +423,7 @@ final class TransferCenter {
     /// iOS took back the background time (or the user stopped the Live Activity).
     /// Keep the job's place instead of failing it.
     private func backgroundTimeEnded() {
+        logProgress("iOS ended the background time")
         Logger.transfers.notice("Background time ended; job pauses with the app and continues when it's reopened")
         // A server closes the connection while the app is suspended, so say it's waiting.
         if let job = active?.job, job.operation.isRemote, UIApplication.shared.applicationState != .active {
@@ -417,7 +442,12 @@ final class TransferCenter {
         beginBackgroundExecution(for: job)
     }
 
-    private func endBackgroundExecution(result: TransferJob?) {
+    private func continueBackgroundExecution(with job: TransferJob) -> Bool {
+        if #available(iOS 26.0, *), let task = continued as? ContinuedTransfer { return task.continueWith(job) }
+        return false
+    }
+
+    private func endBackgroundExecution(result: TransferJob?, isPaused: Bool) {
         if let result {
             let seconds = (result.finishedAt ?? Date()).timeIntervalSince(result.createdAt)
             Logger.transfers.notice("Finished \(result.doneCount) done, \(result.failedCount) failed in \(seconds, format: .fixed(precision: 1))s")
@@ -431,7 +461,7 @@ final class TransferCenter {
                     ? (result.operation.isArchive ? "Done · checked" : "Done · \(result.doneCount) \(result.doneWord)")
                     : "\(result.doneCount) \(result.doneWord), \(result.failedCount) failed"
             } else {
-                summary = "Stopped · open BetterFiles to resume"
+                summary = isPaused ? "Paused · continues when you open BetterFiles" : "Stopped · open BetterFiles to resume"
             }
             task.finish(success: result != nil && result?.failedCount == 0, summary: summary)
         }

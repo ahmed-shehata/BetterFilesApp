@@ -11,6 +11,9 @@ import os
 /// continues when BetterFiles is opened again.
 @available(iOS 26.0, *)
 final class ContinuedTransfer: @unchecked Sendable {
+    /// Small steps: iOS ends tasks that don't seem to move, and 0.1% of a big file takes a while.
+    private static let units: Int64 = 1_000_000
+
     private let lock = NSLock()
     private var task: BGContinuedProcessingTask?
     private var title: String
@@ -39,6 +42,7 @@ final class ContinuedTransfer: @unchecked Sendable {
                 return
             }
             Logger.transfers.notice("Continued processing task launched by the system")
+            TransferLog.add("iOS started the background task")
             wrapper.attach(task)
         }
         guard registered else {
@@ -52,6 +56,7 @@ final class ContinuedTransfer: @unchecked Sendable {
             try BGTaskScheduler.shared.submit(request)
         } catch {
             Logger.transfers.error("Continued processing unavailable: \(error.localizedDescription, privacy: .public)")
+            TransferLog.add("iOS refused a background task: \((error as NSError).domain) \((error as NSError).code)")
             return nil
         }
         return wrapper
@@ -64,15 +69,28 @@ final class ContinuedTransfer: @unchecked Sendable {
             self?.expire()
             onExpire()
         }
-        task.progress.totalUnitCount = 1000
+        task.progress.totalUnitCount = Self.units
         if let completed {
             // The job finished before iOS started the task.
-            task.progress.completedUnitCount = 1000
+            task.progress.completedUnitCount = Self.units
             task.setTaskCompleted(success: completed)
             return
         }
         self.task = task
         apply()
+    }
+
+    /// Carries on with the next job in the queue. A new task can't be asked for
+    /// while the app is off screen. Returns false if iOS already ended this one.
+    func continueWith(_ job: TransferJob) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard completed == nil else { return false }
+        title = job.title
+        subtitle = "Starting…"
+        fraction = 0
+        apply()
+        return true
     }
 
     func update(fraction: Double, subtitle: String) {
@@ -90,7 +108,7 @@ final class ContinuedTransfer: @unchecked Sendable {
         completed = success
         if let task {
             task.updateTitle(title, subtitle: summary)
-            task.progress.completedUnitCount = 1000
+            task.progress.completedUnitCount = Self.units
             task.setTaskCompleted(success: success)
             self.task = nil
         }
@@ -110,7 +128,7 @@ final class ContinuedTransfer: @unchecked Sendable {
     /// Call with the lock held.
     private func apply() {
         guard let task else { return }
-        task.progress.completedUnitCount = Int64((fraction * 1000).rounded())
+        task.progress.completedUnitCount = Int64((fraction * Double(Self.units)).rounded())
         if task.subtitle != subtitle || task.title != title {
             task.updateTitle(title, subtitle: subtitle)
         }

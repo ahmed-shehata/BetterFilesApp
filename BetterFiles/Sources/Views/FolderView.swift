@@ -105,7 +105,7 @@ struct FolderView: View {
                 MediaGalleryView(items: launch.items, start: launch.start)
             }
             .sheet(item: $infoItem) { InfoView(item: $0) }
-            .sheet(item: $pendingTransfer) { pending in
+            .sheet(item: $pendingTransfer, onDismiss: refresh) { pending in
                 DestinationPicker(
                     title: "\(pending.isMove ? "Move" : "Copy") \(countLabel(pending.urls.count))",
                     actionTitle: pending.isMove ? "Move Here" : "Copy Here",
