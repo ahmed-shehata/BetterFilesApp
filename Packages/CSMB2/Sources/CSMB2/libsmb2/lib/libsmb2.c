@@ -110,6 +110,7 @@
 #include "krb5-wrapper.h"
 #endif
 #include "spnego-wrapper.h"
+#include "../../bf_kerberos.h" /* BetterFiles */
 
 #if defined(ESP_PLATFORM)
 #define DEFAULT_OUTPUT_BUFFER_LENGTH 512
@@ -532,6 +533,8 @@ free_c_data(struct smb2_context *smb2, struct connect_data *c_data)
         if (c_data->auth_data) {
                 if (smb2->sec == SMB2_SEC_NTLMSSP) {
                         ntlmssp_destroy_context(c_data->auth_data);
+                } else if (smb2->used_kerberos) { /* BetterFiles */
+                        bf_kerberos_free(c_data->auth_data);
                 }
 #ifdef HAVE_LIBKRB5
                 else {
@@ -754,6 +757,25 @@ session_setup_cb(struct smb2_context *smb2, int status,
 #endif
 
 
+        /* BetterFiles: the last token proves the server is who it says. */
+        if (smb2->used_kerberos) {
+                const uint8_t *next;
+                size_t next_length;
+
+                if ((!bf_kerberos_done(c_data->auth_data) &&
+                     !bf_kerberos_step(c_data->auth_data, rep->security_buffer,
+                                       rep->security_buffer_length, &next, &next_length)) ||
+                    !bf_kerberos_done(c_data->auth_data)) {
+                        smb2_close_context(smb2);
+                        smb2->kerberos_rejected = bf_kerberos_rejected(c_data->auth_data);
+                        smb2_set_nterror(smb2, (int)SMB2_STATUS_LOGON_FAILURE, "Kerberos: %s",
+                                         bf_kerberos_problem(c_data->auth_data));
+                        c_data->cb(smb2, -EACCES, NULL, c_data->cb_data);
+                        free_c_data(smb2, c_data);
+                        return;
+                }
+        }
+
         if (smb2->sign || smb2->seal || smb2->dialect == SMB2_VERSION_0311) {
                 uint8_t zero_key[SMB2_KEY_SIZE] = {0};
                 int have_valid_session_key = 1;
@@ -762,6 +784,14 @@ session_setup_cb(struct smb2_context *smb2, int status,
                         if (ntlmssp_get_session_key(c_data->auth_data,
                                                     &smb2->session_key,
                                                     &smb2->session_key_size) < 0) {
+                                have_valid_session_key = 0;
+                        }
+                } else if (smb2->used_kerberos) { /* BetterFiles */
+                        free(smb2->session_key);
+                        smb2->session_key = calloc(1, SMB2_KEY_SIZE);
+                        smb2->session_key_size = SMB2_KEY_SIZE;
+                        if (smb2->session_key == NULL ||
+                            bf_kerberos_key(c_data->auth_data, smb2->session_key, SMB2_KEY_SIZE) == 0) {
                                 have_valid_session_key = 0;
                         }
                 }
@@ -854,6 +884,20 @@ send_session_setup_request(struct smb2_context *smb2,
                         smb2_close_context(smb2);
                         return -1;
                 }
+        } else if (smb2->used_kerberos) { /* BetterFiles */
+                const uint8_t *next;
+                size_t next_length;
+
+                if (!bf_kerberos_step(c_data->auth_data, buf, len, &next, &next_length) ||
+                    next_length > UINT16_MAX) {
+                        smb2_close_context(smb2);
+                        smb2->kerberos_rejected = bf_kerberos_rejected(c_data->auth_data);
+                        smb2_set_nterror(smb2, (int)SMB2_STATUS_LOGON_FAILURE, "Kerberos: %s",
+                                         bf_kerberos_problem(c_data->auth_data));
+                        return -EACCES;
+                }
+                req.security_buffer = discard_const(next);
+                req.security_buffer_length = (uint16_t)next_length;
         }
 #ifdef HAVE_LIBKRB5
         else {
@@ -945,6 +989,15 @@ negotiate_cb(struct smb2_context *smb2, int status,
 
         if (smb2->seal) {
                 smb2->sign = 0;
+        }
+
+        /* BetterFiles */
+        if (smb2->try_kerberos && smb2->sec == SMB2_SEC_UNDEFINED &&
+            bf_kerberos_offered(rep->security_buffer, rep->security_buffer_length)) {
+                smb2->sec = SMB2_SEC_KRB5;
+                smb2->used_kerberos = 1;
+                c_data->auth_data = bf_kerberos_new(smb2->user, smb2->password,
+                                                     smb2->try_kerberos == 2);
         }
 
         /* if there is a gssapi blob in the reply, parse it to determine which

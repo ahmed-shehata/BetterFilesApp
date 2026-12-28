@@ -268,6 +268,10 @@ struct smb2_context {
         char error_string[MAX_ERROR_SIZE];
         int nterror;
         int guest; /* BetterFiles: the server let us in as a guest. */
+        int try_kerberos; /* BetterFiles: log in with bf_kerberos if the server offers it.
+                           * 2 uses its other service name. */
+        int used_kerberos;
+        int kerberos_rejected;
 
         /* callbacks for the eventsystem */
         int events;

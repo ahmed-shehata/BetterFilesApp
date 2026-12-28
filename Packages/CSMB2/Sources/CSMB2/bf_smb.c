@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "smb2.h"
 #include "libsmb2.h"
@@ -28,15 +29,19 @@ struct bf_smb {
     uint32_t status;
     int error;
     char message[256];
+    bool rejected;
+    char kerberos_problem[256];
 };
 
 // libsmb2 keeps every connection in one unprotected list.
 static pthread_mutex_t contexts = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t kerberos = PTHREAD_MUTEX_INITIALIZER;
 
 struct call {
     bool done;
     int status;
     void *data;
+    char message[256];  // Kept here because closing the connection replaces it.
 };
 
 static double now(void) {
@@ -45,7 +50,8 @@ static double now(void) {
 
 static void finished(struct smb2_context *ctx, int status, void *data, void *context) {
     struct call *call = context;
-    (void)ctx;
+    const char *text = status ? smb2_get_error(ctx) : NULL;
+    strlcpy(call->message, text ? text : "", sizeof call->message);
     call->done = true;
     call->status = status;
     call->data = data;
@@ -77,6 +83,8 @@ bool bf_smb_is_connected(bf_smb *smb) { return smb->ctx != NULL; }
 uint32_t bf_smb_status(bf_smb *smb) { return smb->status; }
 int bf_smb_errno(bf_smb *smb) { return smb->error; }
 const char *bf_smb_message(bf_smb *smb) { return smb->message; }
+const char *bf_smb_kerberos_problem(bf_smb *smb) { return smb->kerberos_problem; }
+bool bf_smb_used_kerberos(bf_smb *smb) { return smb->ctx && smb->ctx->used_kerberos; }
 
 static void note(bf_smb *smb, int error) {
     smb->error = error;
@@ -93,9 +101,10 @@ static int lost(bf_smb *smb, int error) {
 
 // Runs the connection until `call` is answered. Returns 0 once it is, whatever
 // the answer.
-static int wait_for(bf_smb *smb, struct call *call, double seconds) {
+static int wait_for(bf_smb *smb, struct call *call, double seconds, bool *used_kerberos) {
     double last = now(), attempt = last;
     while (!call->done) {
+        if (used_kerberos) *used_kerberos = smb->ctx->used_kerberos;
         if (atomic_load(&smb->aborted)) {
             bf_smb_disconnect(smb);
             return BF_SMB_ABORTED;
@@ -133,6 +142,7 @@ static int wait_for(bf_smb *smb, struct call *call, double seconds) {
             break;  // The list of sockets may have changed.
         }
     }
+    if (used_kerberos) *used_kerberos = smb->ctx->used_kerberos;
     return 0;
 }
 
@@ -142,7 +152,7 @@ static int64_t answer(bf_smb *smb, int queued, struct call *call) {
         note(smb, -queued);
         return BF_SMB_REFUSED;
     }
-    int result = wait_for(smb, call, STALL_SECONDS);
+    int result = wait_for(smb, call, STALL_SECONDS, NULL);
     if (result < 0) return result;
     if (call->status >= 0) return call->status;
     if (call->status == -ENETRESET || call->status == -ETIMEDOUT || (uint32_t)call->status == SMB2_STATUS_SHUTDOWN) {
@@ -157,8 +167,8 @@ static int64_t answer(bf_smb *smb, int queued, struct call *call) {
     if (!(smb)->ctx) return BF_SMB_LOST; \
     smb2_set_nterror((smb)->ctx, 0, "%s", "")
 
-int bf_smb_connect(bf_smb *smb, const char *server, const char *share,
-                   const char *domain, const char *user, const char *password) {
+static int connect_once(bf_smb *smb, const char *server, const char *share, const char *domain,
+                        const char *user, const char *password, int try_kerberos, bool *used_kerberos) {
     bf_smb_disconnect(smb);
     if (atomic_load(&smb->aborted)) return BF_SMB_ABORTED;
     pthread_mutex_lock(&contexts);
@@ -169,6 +179,7 @@ int bf_smb_connect(bf_smb *smb, const char *server, const char *share,
     if (domain[0]) smb2_set_domain(smb->ctx, domain);
     smb2_set_user(smb->ctx, user);
     smb2_set_password(smb->ctx, password);
+    smb->ctx->try_kerberos = try_kerberos;
 
     struct call call = {0};
     int queued = smb2_connect_share_async(smb->ctx, server, share, user, finished, &call);
@@ -178,22 +189,51 @@ int bf_smb_connect(bf_smb *smb, const char *server, const char *share,
         bf_smb_disconnect(smb);
         return BF_SMB_UNREACHABLE;
     }
-    int result = wait_for(smb, &call, CONNECT_SECONDS);
+    int result = wait_for(smb, &call, CONNECT_SECONDS, used_kerberos);
     if (result == BF_SMB_LOST) return BF_SMB_UNREACHABLE;
     if (result < 0) return result;
     if (call.status != 0) {
         note(smb, -call.status);
+        strlcpy(smb->message, call.message, sizeof smb->message);
+        smb->rejected = smb->ctx->kerberos_rejected;
         bf_smb_disconnect(smb);
         return smb->status ? BF_SMB_REFUSED : BF_SMB_UNREACHABLE;
     }
     return 0;
 }
 
+int bf_smb_connect(bf_smb *smb, const char *server, const char *share,
+                   const char *domain, const char *user, const char *password) {
+    smb->kerberos_problem[0] = 0;
+    if (password[0] && !domain[0]) {
+        // iOS keeps one Kerberos login per user name, so take turns.
+        while (pthread_mutex_trylock(&kerberos)) {
+            if (atomic_load(&smb->aborted)) return BF_SMB_ABORTED;
+            usleep(20000);
+        }
+        bool used = false;
+        smb->rejected = false;
+        int result = connect_once(smb, server, share, domain, user, password, 1, &used);
+        if (result != 0 && result != BF_SMB_ABORTED && used && !smb->rejected
+            && smb->status != SMB2_STATUS_BAD_NETWORK_NAME) {
+            result = connect_once(smb, server, share, domain, user, password, 2, &used);
+        }
+        pthread_mutex_unlock(&kerberos);
+        if (result == 0 || result == BF_SMB_ABORTED || !used) return result;
+        // The login worked, but there's no such shared folder.
+        if (smb->status == SMB2_STATUS_BAD_NETWORK_NAME) return result;
+        // Try the other way to log in, which Macs offer too.
+        strlcpy(smb->kerberos_problem, smb->message, sizeof smb->kerberos_problem);
+    }
+    bool used = false;
+    return connect_once(smb, server, share, domain, user, password, 0, &used);
+}
+
 int bf_smb_echo(bf_smb *smb, int seconds) {
     NEEDS_CONNECTION(smb);
     struct call call = {0};
     if (smb2_echo_async(smb->ctx, finished, &call) < 0) return lost(smb, 0);
-    int result = wait_for(smb, &call, seconds);
+    int result = wait_for(smb, &call, seconds, NULL);
     if (result < 0) return result;
     return call.status == 0 ? 0 : lost(smb, -call.status);
 }
@@ -206,9 +246,10 @@ int bf_smb_list_shares(bf_smb *smb, bf_smb_entry entry, void *context) {
     struct srvsvc_NetrShareEnum_rep *reply = call.data;
     if (!reply) return 0;
     struct srvsvc_SHARE_INFO_1_CONTAINER *shares = &reply->ses.ShareInfo.Level1;
+    // Not skipping SHARE_TYPE_HIDDEN: Macs set it on the drives administrators can open.
     for (uint32_t i = 0; shares->Buffer && i < shares->EntriesRead; i++) {
         struct srvsvc_SHARE_INFO_1 *share = &shares->Buffer->share_info_1[i];
-        if ((share->type & 0xFF) != SHARE_TYPE_DISKTREE || (share->type & SHARE_TYPE_HIDDEN) || !share->netname.utf8) continue;
+        if ((share->type & 0xFF) != SHARE_TYPE_DISKTREE || !share->netname.utf8) continue;
         bf_smb_info info = { .is_directory = true };
         entry(context, share->netname.utf8, &info);
     }

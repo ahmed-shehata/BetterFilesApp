@@ -129,7 +129,8 @@ pauses the app after you lock the device or leave, the transfer continues by its
 when you come back.
 
 Servers don't offer checksums, so these copies are checked by size only. FTP isn't
-encrypted (no FTPS or SFTP yet). SMB never sends the password itself, and encrypts files
+encrypted (no FTPS or SFTP yet). SMB never sends the password itself (Macs are logged in to with
+Kerberos when they offer it, like Apple's own apps do), and encrypts files
 when the shared folder requires it. SMB 1 isn't supported because it's unsafe. Passwords
 are kept in the Keychain.
 

@@ -42,6 +42,10 @@ uint32_t bf_smb_status(bf_smb *smb);
 int bf_smb_errno(bf_smb *smb);
 /// A technical description of the last failure.
 const char *bf_smb_message(bf_smb *smb);
+/// Why logging in to a Mac with Kerberos failed, or empty if that wasn't tried
+/// or it worked. The older way (NTLM) was tried after it.
+const char *bf_smb_kerberos_problem(bf_smb *smb);
+bool bf_smb_used_kerberos(bf_smb *smb);
 
 int bf_smb_echo(bf_smb *smb, int seconds);
 /// Lists shared folders. Needs a connection to "IPC$".

@@ -22,7 +22,8 @@ let package = Package(
                 .headerSearchPath("libsmb2/lib"),
                 .define("_U_", to: "__attribute__((unused))"),
                 .define("HAVE_CONFIG_H", to: "1"),
-            ]
+            ],
+            linkerSettings: [.linkedFramework("GSS"), .linkedFramework("CoreFoundation")]
         )
     ]
 )

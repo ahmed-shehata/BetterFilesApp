@@ -151,13 +151,16 @@ final class SMBClient: RemoteClient, @unchecked Sendable {
                 return RemoteError.cannotConnect("\(host) closed the connection. It may only support SMB 1, which is too old and unsafe to use.")
             default: return RemoteError.unreachable(host)
             }
-        default: return refusal(bf_smb_status(smb), String(cString: bf_smb_message(smb)), share: share)
+        default: return refusal(smb, bf_smb_status(smb), String(cString: bf_smb_message(smb)), share: share)
         }
     }
 
-    private func refusal(_ status: UInt32, _ message: String, share: String?) -> RemoteError {
+    private func refusal(_ smb: OpaquePointer, _ status: UInt32, _ message: String, share: String?) -> RemoteError {
         switch status {
-        case 0xC000_006D, 0xC000_006A, 0xC000_0064: return .loginFailed("Wrong user name or password.")
+        case 0xC000_006D, 0xC000_006A, 0xC000_0064: 
+            let kerberos = String(cString: bf_smb_kerberos_problem(smb))
+            guard !kerberos.isEmpty else { return .loginFailed("Wrong user name or password.") }
+            return .loginFailed("Wrong user name or password. Use the short account name, like the name of its home folder. (\(kerberos))")
         case 0xC000_006E, 0xC000_006F, 0xC000_015B: return .loginFailed("This account isn't allowed to connect. It may need a password.")
         case 0xC000_0071, 0xC000_0224: return .loginFailed("The password has expired.")
         case 0xC000_0072: return .loginFailed("This account is turned off.")
