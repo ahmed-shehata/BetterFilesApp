@@ -10,7 +10,7 @@ final class TemporaryDownload: Identifiable {
     private(set) var problem: String?
     let title: String
 
-    @ObservationIgnored private let engine: FTPEngine
+    @ObservationIgnored private let engine: RemoteEngine
     @ObservationIgnored private let folder: URL
 
     private nonisolated static var root: URL {
@@ -22,13 +22,13 @@ final class TemporaryDownload: Identifiable {
         try? FileManager.default.removeItem(at: root)
     }
 
-    init(paths: [String], server: FTPServer) {
-        title = paths.count == 1 ? "“\(FTPClient.name(paths[0]))”" : "\(paths.count) files"
+    init(paths: [String], server: RemoteServer) {
+        title = paths.count == 1 ? "“\(RemotePath.name(paths[0]))”" : "\(paths.count) files"
         folder = Self.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var job = TransferJob(operation: .download, sources: paths, destinationFolder: folder.path, sourceRoot: "/", destinationRoot: folder.path)
         job.serverID = server.id
         let relay = Relay()
-        engine = FTPEngine(job: job) { progress in Task { @MainActor in relay.download?.progress = progress } }
+        engine = RemoteEngine(job: job) { progress in Task { @MainActor in relay.download?.progress = progress } }
         engine.keepsRecord = false
         relay.download = self
     }

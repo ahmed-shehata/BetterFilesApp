@@ -38,7 +38,7 @@
 		</dict>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>BetterFiles connects to the FTP servers you add on your network.</string>
+	<string>BetterFiles connects to the servers you add on your network.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

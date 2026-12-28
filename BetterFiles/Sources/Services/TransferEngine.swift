@@ -34,7 +34,7 @@ struct TransferItem: Codable, Identifiable, Hashable {
     /// which then re-hash the source instead. Seconds since 2001 as a number:
     /// journals store dates to the whole second, which is too coarse here.
     var modifiedTime: Double?
-    /// FTP uploads: part of this file may already be on the server.
+    /// Uploads: part of this file may already be on the server.
     var started: Bool?
     /// The user chose to replace the file at `destination`. The new one is
     /// completed under a temporary name first, so the old one stays until then.
@@ -58,9 +58,9 @@ struct TransferJob: Codable, Identifiable, Hashable {
         case compress
         /// Extract the archive in `sources[0]` into `destinationFolder`.
         case extract
-        /// Copy from the FTP server `serverID`; sources are paths on it.
+        /// Copy from the server `serverID`; sources are paths on it.
         case download
-        /// Copy to the FTP server `serverID`; destinations are paths on it.
+        /// Copy to the server `serverID`; destinations are paths on it.
         case upload
 
         var noun: String {
@@ -92,7 +92,7 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var homePath: String?
     /// How the destination is shown, e.g. an app's name instead of "Documents".
     var destinationName: String?
-    /// The saved FTP server a download or upload uses.
+    /// The saved server a download or upload uses.
     var serverID: UUID?
     /// The share these files came from. Its copies are cleared once they're saved.
     var sharedBatch: UUID?
@@ -120,7 +120,7 @@ struct TransferJob: Codable, Identifiable, Hashable {
         }
     }
 
-    /// Copies here are compared by checksum. FTP has none, so those are only checked by size.
+    /// Copies here are compared by checksum. Servers offer none, so those are only checked by size.
     var doneWord: String { operation.isRemote ? "copied" : "verified" }
 
     var fileCount: Int { items.filter { $0.kind != .directory }.count }
@@ -178,7 +178,7 @@ enum TransferStore {
     }
 
     static func discard(_ job: TransferJob) {
-        job.items.filter { $0.state == .pending }.forEach { FTPEngine.removePartial($0, of: job) }
+        job.items.filter { $0.state == .pending }.forEach { RemoteEngine.removePartial($0, of: job) }
         if !job.operation.isRemote { job.items.forEach(TransferEngine.removeReplacement) }
         try? FileManager.default.removeItem(at: jobs.appendingPathComponent("\(job.id.uuidString).json"))
     }

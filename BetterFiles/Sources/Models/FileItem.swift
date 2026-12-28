@@ -94,9 +94,9 @@ struct FileItem: Identifiable, Hashable {
 }
 
 extension FileItem {
-    /// An item on an FTP server. The URL only identifies it; it isn't a local file.
-    init(remote entry: FTPClient.Entry, in folder: String) {
-        url = URL(fileURLWithPath: FTPClient.join(folder, entry.name), isDirectory: entry.isDirectory)
+    /// An item on a server. The URL only identifies it; it isn't a local file.
+    init(remote entry: RemoteEntry, in folder: String) {
+        url = URL(fileURLWithPath: RemotePath.join(folder, entry.name), isDirectory: entry.isDirectory)
         name = entry.name
         isDirectory = entry.isDirectory
         size = entry.size

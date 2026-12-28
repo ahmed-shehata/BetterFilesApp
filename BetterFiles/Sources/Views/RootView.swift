@@ -32,7 +32,7 @@ enum DeviceStorage {
 
 struct RootView: View {
     @Environment(LocationStore.self) private var store
-    @Environment(FTPServerStore.self) private var servers
+    @Environment(RemoteServerStore.self) private var servers
     @Environment(TransferCenter.self) private var transfers
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var picker = FolderPicker()
@@ -165,9 +165,9 @@ struct RootView: View {
             let start = server.startPath.isEmpty ? servers.homeFolders[id] : server.startPath
             var path = NavigationPath()
             if let start, let steps = Self.steps(from: start, to: reveal.folder) {
-                for step in steps { path.append(RemoteRoute(server: server, path: step, title: FTPClient.name(step))) }
+                for step in steps { path.append(RemoteRoute(server: server, path: step, title: RemotePath.name(step))) }
             } else {
-                path.append(RemoteRoute(server: server, path: reveal.folder, title: FTPClient.name(reveal.folder)))
+                path.append(RemoteRoute(server: server, path: reveal.folder, title: RemotePath.name(reveal.folder)))
             }
             return (.server(id), path)
         }
@@ -186,7 +186,7 @@ struct RootView: View {
         if placement == .appFolder { path.append(FolderRoute(url: root, title: store.shownName(of: root), root: root)) }
         var url = root
         for step in match.steps {
-            url.appendPathComponent(FTPClient.name(step), isDirectory: true)
+            url.appendPathComponent(RemotePath.name(step), isDirectory: true)
             path.append(FolderRoute(url: url, title: url.lastPathComponent, root: root))
         }
         if placement == .list, let location = match.root.location { return (.location(location.id), path) }
@@ -231,7 +231,7 @@ struct RootView: View {
             } header: {
                 Text("Locations")
             } footer: {
-                Text("Pick any folder in iCloud Drive, \(DeviceStorage.name), a USB drive or a server. BetterFiles keeps access until you remove it. App folders you add appear inside \(DeviceStorage.name).")
+                Text("Pick any folder in iCloud Drive, \(DeviceStorage.name), or a USB drive. BetterFiles keeps access until you remove it. App folders you add appear inside \(DeviceStorage.name).")
             }
 
             if !servers.favorites.isEmpty {
@@ -263,7 +263,7 @@ struct RootView: View {
                 Button {
                     serverForm = .add
                 } label: {
-                    Label("Add FTP Server…", systemImage: "plus.circle.fill")
+                    Label("Add Server…", systemImage: "plus.circle.fill")
                         .foregroundStyle(Color.accentColor)
                 }
                 .accessibilityIdentifier("addServer")
@@ -290,13 +290,13 @@ struct RootView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Add", systemImage: "plus") {
                     Button("Add Folder…", systemImage: "folder.badge.plus") { picker.isPresented = true }
-                    Button("Add FTP Server…", systemImage: "server.rack") { serverForm = .add }
+                    Button("Add Server…", systemImage: "server.rack") { serverForm = .add }
                 }
             }
         }
     }
 
-    private func serverRow(_ server: FTPServer) -> some View {
+    private func serverRow(_ server: RemoteServer) -> some View {
         NavigationLink(value: SidebarItem.server(server.id)) {
             LocationLabel(title: server.title, subtitle: server.subtitle, symbol: "server.rack")
         }
@@ -306,12 +306,12 @@ struct RootView: View {
         }
     }
 
-    private func removeFavorite(_ favorite: FTPFavorite) {
+    private func removeFavorite(_ favorite: RemoteFavorite) {
         if selection == .favorite(favorite.id) { selection = nil }
         servers.removeFavorite(favorite)
     }
 
-    private func removeServer(_ server: FTPServer) {
+    private func removeServer(_ server: RemoteServer) {
         if selection == .server(server.id) { selection = nil }
         if case .favorite(let id) = selection, servers.favorites.contains(where: { $0.id == id && $0.serverID == server.id }) { selection = nil }
         servers.remove(server)

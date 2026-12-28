@@ -2,16 +2,16 @@ import SwiftUI
 
 /// A folder on a saved server. An empty path means wherever the server starts.
 struct RemoteRoute: Hashable {
-    let server: FTPServer
+    let server: RemoteServer
     let path: String
     let title: String
 }
 
-/// Adds or edits a saved FTP server, and checks it works before saving.
+/// Adds or edits a saved server, and checks it works before saving.
 struct ServerForm: View {
     enum Target: Identifiable {
         case add
-        case edit(FTPServer)
+        case edit(RemoteServer)
         var id: String {
             if case .edit(let server) = self { return server.id.uuidString }
             return "add"
@@ -19,10 +19,11 @@ struct ServerForm: View {
     }
 
     let target: Target
-    let onSaved: (FTPServer) -> Void
+    let onSaved: (RemoteServer) -> Void
 
-    @Environment(FTPServerStore.self) private var store
+    @Environment(RemoteServerStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @State private var kind = RemoteServer.Kind.ftp
     @State private var name = ""
     @State private var address = ""
     @State private var port = "21"
@@ -38,11 +39,24 @@ struct ServerForm: View {
         NavigationStack {
             Form {
                 Section {
-                    field("Address", text: $address, prompt: "192.168.1.20 or ftp.example.com", id: "serverAddress")
+                    Picker("Type", selection: $kind) {
+                        ForEach(RemoteServer.Kind.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("serverKind")
+                } footer: {
+                    Text(kind == .smb ? "SMB is what Macs, Windows PCs and most NAS boxes use to share folders."
+                                      : "FTP is common on consoles, routers and older servers.")
+                }
+                Section {
+                    field("Address", text: $address, prompt: kind == .smb ? "192.168.1.20 or nas.local" : "192.168.1.20 or ftp.example.com",
+                          id: "serverAddress")
                         .keyboardType(.URL)
-                    field("Port", text: $port, prompt: "21", id: "serverPort")
+                    field("Port", text: $port, prompt: String(kind.defaultPort), id: "serverPort")
                         .keyboardType(.numberPad)
                     field("Name", text: $name, prompt: "Optional", id: "serverName", isPlainText: true)
+                } footer: {
+                    Text("For a device on Tailscale, use its Tailscale name or 100.x address and keep Tailscale connected here.")
                 }
                 Section {
                     field("User", text: $user, prompt: "Guest", id: "serverUser")
@@ -55,9 +69,10 @@ struct ServerForm: View {
                     Text("Leave both empty to connect as a guest. The password is kept in the Keychain on this device.")
                 }
                 Section {
-                    field("Start Folder", text: $startPath, prompt: "Optional, e.g. /games", id: "serverPath")
+                    field("Start Folder", text: $startPath, prompt: kind == .smb ? "Optional, e.g. /Media" : "Optional, e.g. /games", id: "serverPath")
                 } footer: {
-                    Text("FTP isn't encrypted: anyone on the same network could see the password and files. Best kept to your own network.")
+                    Text(kind == .smb ? "Starts with the shared folder's name. Leave it empty to see every folder the server shares."
+                                      : "FTP isn't encrypted: anyone on the same network could see the password and files. Best kept to your own network.")
                 }
                 if let problem {
                     Section {
@@ -71,7 +86,7 @@ struct ServerForm: View {
                 }
             }
             .disabled(isChecking)
-            .navigationTitle(isEditing ? "Edit Server" : "Add FTP Server")
+            .navigationTitle(isEditing ? "Edit Server" : "Add Server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -93,6 +108,9 @@ struct ServerForm: View {
         }
         .interactiveDismissDisabled(isChecking)
         .onAppear(perform: fill)
+        .onChange(of: kind) { old, new in
+            if port.isEmpty || port == String(old.defaultPort) { port = String(new.defaultPort) }
+        }
     }
 
     private var isEditing: Bool {
@@ -112,31 +130,36 @@ struct ServerForm: View {
 
     private func fill() {
         guard case .edit(let server) = target, address.isEmpty else { return }
+        kind = server.kind
         name = server.name
         address = server.host
         port = String(server.port)
         user = server.user
-        password = FTPServerStore.Passwords.get(server.id)
+        password = RemoteServerStore.Passwords.get(server.id)
         startPath = server.startPath
     }
 
     /// The form as a server, or nil with `problem` set.
-    private func entered() -> FTPServer? {
-        guard let parsed = FTPServer.parse(address) else {
-            problem = "That address doesn't look right. Use something like 192.168.1.20 or ftp.example.com."
+    private func entered() -> RemoteServer? {
+        guard let parsed = RemoteServer.parse(address) else {
+            problem = "That address doesn't look right. Use something like 192.168.1.20 or \(kind == .smb ? "nas.local" : "ftp.example.com")."
             return nil
         }
-        // A pasted ftp:// link can carry the other details too.
+        // A pasted link can carry the other details too.
+        if let value = parsed.kind, value != kind {
+            kind = value
+            if parsed.port == nil { port = String(value.defaultPort) }
+        }
         if let value = parsed.port { port = String(value) }
         if let value = parsed.user { user = value }
         if let value = parsed.password { password = value }
         if let value = parsed.path { startPath = value }
         address = parsed.host
         guard let number = UInt16(port.trimmingCharacters(in: .whitespaces)), number > 0 else {
-            problem = "The port must be a number from 1 to 65535. Most servers use 21."
+            problem = "The port must be a number from 1 to 65535. Most \(kind.title) servers use \(kind.defaultPort)."
             return nil
         }
-        var server = FTPServer(name: name.trimmingCharacters(in: .whitespaces), host: parsed.host, port: number,
+        var server = RemoteServer(kind: kind, name: name.trimmingCharacters(in: .whitespaces), host: parsed.host, port: number,
                                user: user.trimmingCharacters(in: .whitespaces),
                                startPath: startPath.trimmingCharacters(in: .whitespaces))
         if !server.startPath.isEmpty, !server.startPath.hasPrefix("/") { server.startPath = "/" + server.startPath }
@@ -151,7 +174,7 @@ struct ServerForm: View {
         guard let server = entered() else { return }
         isChecking = true
         let client = server.client(password: password)
-        let session = FTPSession(client)
+        let session = RemoteSession(client)
         check = Task {
             do {
                 try await withTaskCancellationHandler {
@@ -184,12 +207,12 @@ struct ServerForm: View {
     }
 }
 
-/// Browses a folder on an FTP server.
+/// Browses a folder on a server.
 struct RemoteFolderView: View {
     let route: RemoteRoute
     var onEdit: (() -> Void)?
 
-    @Environment(FTPServerStore.self) private var servers
+    @Environment(RemoteServerStore.self) private var servers
     @Environment(LocationStore.self) private var locations
     @Environment(TransferCenter.self) private var transfers
     @Environment(\.scenePhase) private var scenePhase
@@ -236,6 +259,8 @@ struct RemoteFolderView: View {
         guard let reveal = transfers.revealing, reveal.serverID == route.server.id, reveal.folder == path else { return [] }
         return shown.filter { reveal.names.contains($0.name) }.map(\.url)
     }
+
+    private var isListOfShares: Bool { route.server.isListOfShares(path ?? route.path) }
 
     private var chosen: [FileItem] { shown.filter { selection.contains($0.url) } }
 
@@ -363,14 +388,18 @@ struct RemoteFolderView: View {
                 Button("Share…", systemImage: "square.and.arrow.up") { share([item]) }
             }
             Button("Copy To…", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }
-            Button("Rename", systemImage: "pencil") {
-                nameText = item.name
-                renameTarget = item
+            if !isListOfShares {
+                Button("Rename", systemImage: "pencil") {
+                    nameText = item.name
+                    renameTarget = item
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item] }
             }
-            Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = [item] }
         }
         .swipeActions {
-            Button("Delete", systemImage: "trash") { deleteTargets = [item] }.tint(.red)
+            if !isListOfShares {
+                Button("Delete", systemImage: "trash") { deleteTargets = [item] }.tint(.red)
+            }
             Button("Copy", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }.tint(.blue)
         }
     }
@@ -393,12 +422,12 @@ struct RemoteFolderView: View {
                     .disabled(chosen.isEmpty || chosen.contains(where: \.isDirectory))
                 Spacer()
                 Button("Delete", systemImage: "trash", role: .destructive) { deleteTargets = chosen }
-                    .disabled(chosen.isEmpty)
+                    .disabled(chosen.isEmpty || isListOfShares)
             }
         } else {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Upload", systemImage: "arrow.up.doc") { isPickingUploads = true }
-                    .disabled(items == nil)
+                    .disabled(items == nil || isListOfShares)
                     .accessibilityIdentifier("uploadFiles")
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -408,6 +437,7 @@ struct RemoteFolderView: View {
                         nameText = ""
                         isNamingFolder = true
                     }
+                    .disabled(isListOfShares)
                     if let path { favoriteButton(path) }
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } }
                     Divider()
@@ -441,7 +471,7 @@ struct RemoteFolderView: View {
         endSelection()
     }
 
-    private func remotePath(_ item: FileItem) -> String { FTPClient.join(path ?? "/", item.name) }
+    private func remotePath(_ item: FileItem) -> String { RemotePath.join(path ?? "/", item.name) }
 
     private func countLabel(_ count: Int) -> String { count == 1 ? "1 item" : "\(count) items" }
 
@@ -505,7 +535,7 @@ struct RemoteFolderView: View {
     }
 
     private func handle(_ error: Error) {
-        let isLoss = (error as? FTPError)?.isConnectionLoss == true
+        let isLoss = (error as? RemoteError)?.isConnectionLoss == true
         // Connections always drop while the app is off screen. It's checked
         // again, and reconnected, when the app comes back.
         if isLoss, items != nil, UIApplication.shared.applicationState != .active { return }
@@ -519,7 +549,7 @@ struct RemoteFolderView: View {
         }
     }
 
-    private func perform(_ body: @escaping @Sendable (FTPClient) throws -> Void) {
+    private func perform(_ body: @escaping @Sendable (RemoteClient) throws -> Void) {
         isWorking = true
         Task {
             do {
@@ -528,7 +558,7 @@ struct RemoteFolderView: View {
             } catch {
                 handle(error)
                 // Part of it may have worked, so show what's really there.
-                if (error as? FTPError)?.isConnectionLoss != true { await load() }
+                if (error as? RemoteError)?.isConnectionLoss != true { await load() }
             }
             isWorking = false
         }
@@ -552,7 +582,7 @@ struct RemoteFolderView: View {
     private func rename() {
         guard let item = renameTarget, nameText != item.name, let name = validName() else { return }
         let old = remotePath(item)
-        let new = FTPClient.join(path ?? "/", name)
+        let new = RemotePath.join(path ?? "/", name)
         let server = route.server
         let store = servers
         perform {
@@ -563,7 +593,7 @@ struct RemoteFolderView: View {
 
     private func createFolder() {
         guard let name = validName() else { return }
-        let target = FTPClient.join(path ?? "/", name)
+        let target = RemotePath.join(path ?? "/", name)
         perform { try $0.makeFolder(target) }
     }
 
@@ -577,7 +607,7 @@ struct RemoteFolderView: View {
             // Ask again what each one is: a link must be removed, not emptied.
             let entries = try client.list(folder, findLinks: true)
             for path in paths {
-                guard let entry = entries.first(where: { $0.name == FTPClient.name(path) }) else { continue }
+                guard let entry = entries.first(where: { $0.name == RemotePath.name(path) }) else { continue }
                 try client.deleteTree(path, entry: entry)
                 Task { @MainActor in store.foldersDeleted([path], on: server) }
             }
@@ -617,14 +647,14 @@ struct RemoteDestinationView: View {
     let actionTitle: String
     let onPick: (String) -> Void
 
-    @Environment(FTPServerStore.self) private var servers
+    @Environment(RemoteServerStore.self) private var servers
     @State private var path: String?
     @State private var folders: [String] = []
     @State private var problem: String?
 
     var body: some View {
         List(folders, id: \.self) { name in
-            NavigationLink(value: RemoteRoute(server: route.server, path: FTPClient.join(path ?? "/", name), title: name)) {
+            NavigationLink(value: RemoteRoute(server: route.server, path: RemotePath.join(path ?? "/", name), title: name)) {
                 Label(name, systemImage: "folder.fill")
             }
         }
@@ -649,7 +679,7 @@ struct RemoteDestinationView: View {
             ToolbarItem(placement: .bottomBar) {
                 Button(actionTitle) { if let path { onPick(path) } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(path == nil)
+                    .disabled(path == nil || route.server.isListOfShares(path ?? "/"))
             }
         }
         .task { await load() }

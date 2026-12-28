@@ -7,14 +7,14 @@ struct DestinationPicker: View {
     let actionTitle: String
     let excluded: Set<URL>
     let onPick: (URL, URL) -> Void
-    /// Also offer saved FTP servers, for copies.
-    var onPickServer: ((FTPServer, String) -> Void)?
+    /// Also offer saved servers, for copies.
+    var onPickServer: ((RemoteServer, String) -> Void)?
     /// Show the last places used, which save with one tap.
     var showsRecents = false
     var onCancel: () -> Void = {}
 
     @Environment(LocationStore.self) private var store
-    @Environment(FTPServerStore.self) private var servers
+    @Environment(RemoteServerStore.self) private var servers
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -87,8 +87,8 @@ struct DestinationPicker: View {
         onPick(folder, root)
     }
 
-    private func pick(_ server: FTPServer, _ path: String) {
-        let name = path == "/" || path.isEmpty ? server.title : "\(FTPClient.name(path)) on \(server.title)"
+    private func pick(_ server: RemoteServer, _ path: String) {
+        let name = path == "/" || path.isEmpty ? server.title : "\(RemotePath.name(path)) on \(server.title)"
         RecentDestination.add(RecentDestination(place: .server(server.id), path: path, name: name))
         dismiss()
         onPickServer?(server, path)

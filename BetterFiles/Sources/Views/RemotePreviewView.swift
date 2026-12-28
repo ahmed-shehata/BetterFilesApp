@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 struct RemotePreviewView: View {
     let item: FileItem
     let path: String
-    let server: FTPServer
+    let server: RemoteServer
     /// Called just before this closes, so the next screen can open afterwards.
     let onShare: () -> Void
     let onCopy: () -> Void
@@ -145,7 +145,7 @@ struct RemotePreviewView: View {
 
     /// Nil if it isn't text.
     private func readText() async throws -> (String, Bool)? {
-        guard let client = FTPServerStore.client(for: server.id) else { return nil }
+        guard let client = RemoteServerStore.client(for: server.id) else { return nil }
         let path = path
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {

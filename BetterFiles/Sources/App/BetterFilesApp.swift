@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct BetterFilesApp: App {
     @State private var locations = LocationStore()
-    @State private var servers = FTPServerStore()
+    @State private var servers = RemoteServerStore()
     @State private var transfers = TransferCenter()
 
     init() {

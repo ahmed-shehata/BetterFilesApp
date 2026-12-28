@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" width="250" alt="Home screen with locations and saved FTP servers">
+  <img src="docs/images/home.png" width="250" alt="Home screen with locations and saved servers">
   &nbsp;
   <img src="docs/images/on-my-iphone.png" width="250" alt="On My iPhone with app folders merged in">
   &nbsp;
@@ -31,8 +31,8 @@
 </p>
 
 BetterFiles works on top of the folders you already have. Add any folder from
-iCloud Drive, On My iPhone, a USB drive or a network share, and BetterFiles keeps
-access to it until you remove it.
+iCloud Drive, On My iPhone or a USB drive, and BetterFiles keeps access to it
+until you remove it. Connect to a Mac, PC, NAS or FTP server and use it the same way.
 
 ## Features
 
@@ -57,9 +57,10 @@ access to it until you remove it.
 - Alerts when a copy fails or a connection drops
 - [Recently Deleted](#recently-deleted) for every location
 
-**FTP servers**
+**Servers**
 
-- Save as many [servers](#ftp-servers) as you like and open one with a tap
+- Connect over SMB (Mac, Windows, NAS) or FTP, at home or [through Tailscale](#servers)
+- Save as many [servers](#servers) as you like and open one with a tap
 - Upload and download files or whole folders, with speed and time remaining
 - Tap a file to preview it without copying it first: text, photos, PDFs and more
 - Add folders you use often to Favorites, and share files to other apps straight from a server
@@ -106,7 +107,14 @@ be stopped. A stopped transfer resumes from its journal next time. On earlier
 versions, or when iOS declines the request, the app asks for the usual short
 background time instead.
 
-### FTP servers
+### Servers
+
+BetterFiles connects to SMB 2 and SMB 3 servers, which is what Macs, Windows PCs and most
+NAS boxes use, and to FTP servers. iOS doesn't let apps mount a network drive for the
+whole device, so servers appear in BetterFiles only.
+
+To reach a server away from home, connect Tailscale (or another VPN) on your device and add
+the server by its Tailscale name or 100.x address.
 
 Uploads and downloads use the same queue, journal and Live Activity as copies.
 If the connection drops, BetterFiles reconnects and continues from where the
@@ -120,14 +128,16 @@ The screen stays awake during a transfer, so auto-lock doesn't cut it off. If iO
 pauses the app after you lock the device or leave, the transfer continues by itself
 when you come back.
 
-FTP has no checksums, so these copies are checked by size only. Connections
-aren't encrypted (no FTPS or SFTP yet). Passwords are kept in the Keychain.
+Servers don't offer checksums, so these copies are checked by size only. FTP isn't
+encrypted (no FTPS or SFTP yet). SMB never sends the password itself, and encrypts files
+when the shared folder requires it. SMB 1 isn't supported because it's unsafe. Passwords
+are kept in the Keychain.
 
 ### Sharing to BetterFiles
 
 Pick BetterFiles in any app's share sheet and it opens at "Save here", with your
 recent places one tap away. The share extension only collects the files; the app
-does the saving, so it's checked, resumable and works with FTP servers too. If you
+does the saving, so it's checked, resumable and works with servers too. If you
 leave before choosing a place, the files wait until you're back.
 
 ### Compress and uncompress
@@ -201,6 +211,10 @@ on a 200 MB file). Launch with `-BetterFilesSelfTest`; results are written to
   software is permitted, provided that full text of this paragraph, starting from "UnRAR source
   code" words, is included in license, or in documentation if license is not available, and in
   source code comments of resulting package." Full text: `Packages/CUnrar/Sources/CUnrar/license.txt`
+- [libsmb2](https://github.com/sahlberg/libsmb2) by Ronnie Sahlberg and contributors for SMB, under
+  the [LGPL 2.1](Packages/CSMB2/Sources/CSMB2/libsmb2/LICENCE-LGPL-2.1.txt) or later. Its source is in
+  `Packages/CSMB2` with a few small changes, each marked "BetterFiles", so you can change it and
+  rebuild the app
 
 ## License
 

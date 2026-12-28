@@ -1,67 +1,8 @@
 import Foundation
 
-enum FTPError: LocalizedError {
-    case cannotConnect(String)
-    case unreachable(String)
-    case timedOut
-    case connectionLost
-    case loginFailed(String)
-    case needsEncryption
-    case refused(Int, String)
-    case badReply
-    case badName
-    case sizeMismatch(expected: Int64, actual: Int64)
-    case serverRemoved
-    case tooDeep
-
-    var errorDescription: String? {
-        switch self {
-        case .cannotConnect(let reason): "Couldn't connect: \(reason)"
-        case .unreachable(let host):
-            "Couldn't reach \(host). Check the address and that you're on the same network. If iOS asked about your local network, tap Allow and try again (Settings › Apps › BetterFiles › Local Network)."
-        case .timedOut: "The server took too long to answer."
-        case .connectionLost: "The connection to the server was lost."
-        case .loginFailed(let reply): "The server didn't accept the user name or password. It said: \(reply)"
-        case .needsEncryption: "This server only accepts encrypted connections (FTPS), which BetterFiles doesn't support yet."
-        case .refused(_, let reply): "The server said: \(reply)"
-        case .badReply: "The server sent a reply BetterFiles doesn't understand. Check that this is an FTP server (SFTP is different)."
-        case .badName: "That name can't be used on an FTP server."
-        case .sizeMismatch(let expected, let actual):
-            "The copy is \(actual) bytes but the original is \(expected), so it wasn't accepted."
-        case .serverRemoved: "This server is no longer saved in BetterFiles."
-        case .tooDeep: "The folders are nested too deeply to copy."
-        }
-    }
-
-    var isLoginFailure: Bool { if case .loginFailed = self { true } else { false } }
-    var isRefusal: Bool { if case .refused = self { true } else { false } }
-
-    /// "Try again later" replies. 452 is a full disk, which waiting won't fix.
-    var isTemporaryRefusal: Bool {
-        if case .refused(let code, _) = self { (400..<500).contains(code) && code != 452 && !isConnectionLoss } else { false }
-    }
-
-    /// Worth reconnecting and carrying on, as opposed to an answer from the server.
-    var isConnectionLoss: Bool {
-        switch self {
-        case .cannotConnect, .unreachable, .timedOut, .connectionLost: true
-        case .refused(let code, _): code == 421 || code == 425 || code == 426
-        default: false
-        }
-    }
-}
-
 /// One FTP connection. Every call blocks, so use it off the main thread and
 /// from one thread at a time. Only `abort()` may be called from elsewhere.
-final class FTPClient: @unchecked Sendable {
-    struct Entry: Hashable, Sendable {
-        var name: String
-        var isDirectory: Bool
-        var isLink = false
-        var size: Int64?
-        var modified: Date?
-    }
-
+final class FTPClient: RemoteClient, @unchecked Sendable {
     struct Reply {
         let code: Int
         let text: String
@@ -110,7 +51,7 @@ final class FTPClient: @unchecked Sendable {
                 let fd = try openSocket(host: host, port: port)
                 lock.withLock { control = fd }
                 break
-            } catch let error as FTPError {
+            } catch let error as RemoteError {
                 guard case .unreachable = error, Date() < deadline else { throw error }
                 try pause(1)
             }
@@ -154,14 +95,14 @@ final class FTPClient: @unchecked Sendable {
     private func login() throws {
         var greeting = try readReply(timeout: 20)
         while greeting.code == 120 { greeting = try readReply(timeout: 60) }
-        guard greeting.code == 220 else { throw FTPError.refused(greeting.code, greeting.text) }
+        guard greeting.code == 220 else { throw RemoteError.refused(greeting.code, greeting.text) }
 
         var reply = try command("USER \(user)")
         if reply.code == 331 { reply = try command("PASS \(password)") }
         guard reply.code == 230 || reply.code == 202 else {
             let text = reply.text.uppercased()
-            if text.contains("TLS") || text.contains("SSL") || text.contains("ENCRYPT") { throw FTPError.needsEncryption }
-            throw reply.code == 421 ? FTPError.refused(421, reply.text) : FTPError.loginFailed(reply.text)
+            if text.contains("TLS") || text.contains("SSL") || text.contains("ENCRYPT") { throw RemoteError.needsEncryption }
+            throw reply.code == 421 ? RemoteError.refused(421, reply.text) : RemoteError.loginFailed(reply.text)
         }
 
         features = []
@@ -178,7 +119,7 @@ final class FTPClient: @unchecked Sendable {
     }
 
     private func requireConnection() throws {
-        guard isConnected else { throw FTPError.connectionLost }
+        guard isConnected else { throw RemoteError.connectionLost }
     }
 
     // MARK: - Files and folders
@@ -186,13 +127,13 @@ final class FTPClient: @unchecked Sendable {
     /// Many servers report a link to a folder as a plain folder in the modern
     /// listing. `findLinks` cross-checks with the classic one, which is needed
     /// before going through a tree: a link could loop, or lead to files elsewhere.
-    func list(_ path: String, findLinks: Bool = false) throws -> [Entry] {
+    func list(_ path: String, findLinks: Bool) throws -> [RemoteEntry] {
         try expect(command("CWD \(path)"))
-        var entries: [Entry]?
+        var entries: [RemoteEntry]?
         if features.contains("MLST") || features.contains("MLSD") {
             do {
                 entries = decode(try collect("MLSD")).compactMap(FTPListing.machineLine)
-            } catch FTPError.refused(let code, _) where code >= 500 {
+            } catch RemoteError.refused(let code, _) where code >= 500 {
                 features.subtract(["MLST", "MLSD"])
             }
         }
@@ -207,7 +148,7 @@ final class FTPClient: @unchecked Sendable {
         var result = try entries ?? decode(collect("LIST")).compactMap { FTPListing.line($0) }
         // Servers don't say whether a link points to a folder, so try opening it.
         for index in result.indices.filter({ result[$0].isLink }).prefix(40) {
-            let target = Self.join(path, result[index].name)
+            let target = RemotePath.join(path, result[index].name)
             result[index].isDirectory = try command("CWD \(target)").isPositive
         }
         var seen = Set<String>()
@@ -223,7 +164,7 @@ final class FTPClient: @unchecked Sendable {
     func sizes(of names: [String], in folder: String) throws -> [String: Int64]? {
         var sizes: [String: Int64] = [:]
         for name in names {
-            let reply = try command("SIZE \(Self.join(folder, name))")
+            let reply = try command("SIZE \(RemotePath.join(folder, name))")
             if reply.code == 500 || reply.code == 502 { return nil }
             sizes[name] = Self.sizeValue(reply)
         }
@@ -237,23 +178,15 @@ final class FTPClient: @unchecked Sendable {
 
     func makeFolder(_ path: String) throws { try expect(command("MKD \(path)")) }
     func deleteFile(_ path: String) throws { try expect(command("DELE \(path)")) }
-    func deleteEmptyFolder(_ path: String) throws { try expect(command("RMD \(path)")) }
+    func deleteEmptyFolder(_ path: String) throws {
+        // Step out first: some servers won't remove the folder you're in.
+        _ = try command("CWD \(RemotePath.parent(path))")
+        try expect(command("RMD \(path)"))
+    }
 
     func rename(_ path: String, to newPath: String) throws {
         try expect(command("RNFR \(path)"))
         try expect(command("RNTO \(newPath)"))
-    }
-
-    /// Deletes a file, or a folder with everything in it. Links are removed, not followed.
-    func deleteTree(_ path: String, entry: Entry, depth: Int = 0) throws {
-        guard entry.isDirectory, !entry.isLink else { return try deleteFile(path) }
-        guard depth < FTPListing.maxDepth else { throw FTPError.tooDeep }
-        for child in try list(path, findLinks: true) {
-            try deleteTree(Self.join(path, child.name), entry: child, depth: depth + 1)
-        }
-        // Step out first: some servers won't remove the folder you're in.
-        _ = try command("CWD \(Self.parent(path))")
-        try deleteEmptyFolder(path)
     }
 
     func setModified(_ path: String, _ date: Date) throws {
@@ -274,21 +207,6 @@ final class FTPClient: @unchecked Sendable {
         } catch { throw cleaned(error) }
         try receive(chunk)
         try finishTransfer()
-    }
-
-    /// Reads up to `limit` bytes from the start of a file into memory. Stops early,
-    /// returning nil, once `isWanted` rejects what has arrived so far.
-    func readStart(of path: String, limit: Int, isWanted: (Data) -> Bool) throws -> (data: Data, isWhole: Bool)? {
-        struct Enough: Error {}
-        var result = Data()
-        do {
-            try download(path, from: 0, start: { _ in }) { chunk in
-                result.append(contentsOf: chunk)
-                if result.count > limit || !isWanted(result) { throw Enough() }
-            }
-        } catch is Enough {}
-        guard isWanted(result) else { return nil }
-        return (Data(result.prefix(limit)), result.count <= limit)
     }
 
     /// Uploads whatever `next` provides until it returns 0.
@@ -319,13 +237,13 @@ final class FTPClient: @unchecked Sendable {
                     } else if errno != EINTR {
                         // The server closed the data connection. Its reply says why (e.g. disk full).
                         closeData()
-                        if let reply = try? readReply(timeout: 5), reply.code >= 400 { throw FTPError.refused(reply.code, reply.text) }
-                        throw FTPError.connectionLost
+                        if let reply = try? readReply(timeout: 5), reply.code >= 400 { throw RemoteError.refused(reply.code, reply.text) }
+                        throw RemoteError.connectionLost
                     }
                 }
             }
         } catch {
-            if case FTPError.refused = error {} else { disconnect() }
+            if case RemoteError.refused = error {} else { disconnect() }
             throw error
         }
         try finishTransfer()
@@ -337,7 +255,7 @@ final class FTPClient: @unchecked Sendable {
         var result = Data()
         try receive { chunk in
             result.append(contentsOf: chunk)
-            if result.count > 64 * 1024 * 1024 { throw FTPError.badReply }
+            if result.count > 64 * 1024 * 1024 { throw RemoteError.badReply }
         }
         try finishTransfer()
         return result
@@ -358,7 +276,7 @@ final class FTPClient: @unchecked Sendable {
                 } else if errno == EAGAIN || errno == EWOULDBLOCK {
                     try wait(fd, for: Int16(POLLIN), timeout: 60)
                 } else if errno != EINTR {
-                    throw FTPError.connectionLost
+                    throw RemoteError.connectionLost
                 }
             }
             try checkAborted()
@@ -380,7 +298,7 @@ final class FTPClient: @unchecked Sendable {
         if port == nil {
             let reply = try command("EPSV")
             guard reply.code == 229, let extended = FTPListing.extendedPort(reply.text) else {
-                throw FTPError.refused(reply.code, reply.text)
+                throw RemoteError.refused(reply.code, reply.text)
             }
             port = extended
         }
@@ -394,7 +312,7 @@ final class FTPClient: @unchecked Sendable {
 
     private func beginTransfer(_ text: String) throws {
         let reply = try command(text)
-        guard (100..<200).contains(reply.code) else { throw FTPError.refused(reply.code, reply.text) }
+        guard (100..<200).contains(reply.code) else { throw RemoteError.refused(reply.code, reply.text) }
     }
 
     private func finishTransfer() throws {
@@ -418,7 +336,7 @@ final class FTPClient: @unchecked Sendable {
 
     private func cleaned(_ error: Error) -> Error {
         closeData()
-        if case FTPError.refused = error { return error }
+        if case RemoteError.refused = error { return error }
         disconnect()
         return error
     }
@@ -428,7 +346,7 @@ final class FTPClient: @unchecked Sendable {
     @discardableResult
     private func command(_ text: String, timeout: TimeInterval = 30) throws -> Reply {
         guard !text.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }),
-              let bytes = (text + "\r\n").data(using: encoding) else { throw FTPError.badName }
+              let bytes = (text + "\r\n").data(using: encoding) else { throw RemoteError.badName }
         try requireConnection()
         let fd = lock.withLock { control }
         do {
@@ -438,7 +356,7 @@ final class FTPClient: @unchecked Sendable {
                 let n = bytes.withUnsafeBytes { send(fd, $0.baseAddress! + sent, bytes.count - sent, 0) }
                 if n > 0 { sent += n }
                 else if errno == EAGAIN || errno == EWOULDBLOCK { try wait(fd, for: Int16(POLLOUT), timeout: timeout) }
-                else if errno != EINTR { throw FTPError.connectionLost }
+                else if errno != EINTR { throw RemoteError.connectionLost }
             }
             return try readReply(timeout: timeout)
         } catch {
@@ -448,13 +366,13 @@ final class FTPClient: @unchecked Sendable {
     }
 
     private func expect(_ reply: Reply) throws {
-        guard reply.isPositive else { throw FTPError.refused(reply.code, reply.text) }
+        guard reply.isPositive else { throw RemoteError.refused(reply.code, reply.text) }
     }
 
     /// Reads one reply; multi-line ones run from "123-" to "123 ".
     private func readReply(timeout: TimeInterval) throws -> Reply {
         let first = try readLine(timeout: timeout)
-        guard first.count >= 3, let code = Int(first.prefix(3)), (100..<700).contains(code) else { throw FTPError.badReply }
+        guard first.count >= 3, let code = Int(first.prefix(3)), (100..<700).contains(code) else { throw RemoteError.badReply }
         var lines = [String(first.dropFirst(4))]
         if first.dropFirst(3).first == "-" {
             while lines.count < 1000 {
@@ -472,7 +390,7 @@ final class FTPClient: @unchecked Sendable {
 
     private func readLine(timeout: TimeInterval) throws -> String {
         let fd = lock.withLock { control }
-        guard fd >= 0 else { throw FTPError.connectionLost }
+        guard fd >= 0 else { throw RemoteError.connectionLost }
         while true {
             if let end = inbox.firstIndex(of: 10) {
                 var line = Array(inbox[..<end])
@@ -480,14 +398,14 @@ final class FTPClient: @unchecked Sendable {
                 if line.last == 13 { line.removeLast() }
                 return text(line)
             }
-            guard inbox.count < 64 * 1024 else { throw FTPError.badReply }
+            guard inbox.count < 64 * 1024 else { throw RemoteError.badReply }
             try checkAborted()
             var chunk = [UInt8](repeating: 0, count: 4096)
             let n = recv(fd, &chunk, chunk.count, 0)
             if n > 0 { inbox.append(contentsOf: chunk[0..<n]) }
-            else if n == 0 { throw FTPError.connectionLost }
+            else if n == 0 { throw RemoteError.connectionLost }
             else if errno == EAGAIN || errno == EWOULDBLOCK { try wait(fd, for: Int16(POLLIN), timeout: timeout) }
-            else if errno != EINTR { throw FTPError.connectionLost }
+            else if errno != EINTR { throw RemoteError.connectionLost }
         }
     }
 
@@ -524,7 +442,7 @@ final class FTPClient: @unchecked Sendable {
         let result = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(fd, $0, &length) }
         }
-        guard result == 0 else { throw FTPError.connectionLost }
+        guard result == 0 else { throw RemoteError.connectionLost }
         withUnsafeMutablePointer(to: &address) { pointer in
             if pointer.pointee.ss_family == sa_family_t(AF_INET6) {
                 pointer.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_port = port.bigEndian }
@@ -544,10 +462,10 @@ final class FTPClient: @unchecked Sendable {
         var list: UnsafeMutablePointer<addrinfo>?
         let status = getaddrinfo(host, String(port), &hints, &list)
         guard status == 0, list != nil else {
-            throw FTPError.cannotConnect("there's no server called “\(host)” on this network.")
+            throw RemoteError.cannotConnect("there's no server called “\(host)” on this network.")
         }
         defer { freeaddrinfo(list) }
-        var lastError: Error = FTPError.connectionLost
+        var lastError: Error = RemoteError.connectionLost
         var next = list
         while let info = next {
             do {
@@ -565,7 +483,7 @@ final class FTPClient: @unchecked Sendable {
     private func connectSocket(_ address: UnsafePointer<sockaddr>, _ length: socklen_t) throws -> Int32 {
         try checkAborted()
         let fd = socket(Int32(address.pointee.sa_family), SOCK_STREAM, 0)
-        guard fd >= 0 else { throw FTPError.cannotConnect(String(cString: strerror(errno))) }
+        guard fd >= 0 else { throw RemoteError.cannotConnect(String(cString: strerror(errno))) }
         do {
             var on: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
@@ -586,7 +504,7 @@ final class FTPClient: @unchecked Sendable {
         }
     }
 
-    private func connectError(_ code: Int32) -> FTPError {
+    private func connectError(_ code: Int32) -> RemoteError {
         switch code {
         case EHOSTUNREACH, ENETUNREACH, EHOSTDOWN, ENETDOWN: .unreachable(host)
         case ECONNREFUSED: .cannotConnect("\(host) is there, but nothing answers on this port. Check the port and that its FTP server is on.")
@@ -602,11 +520,11 @@ final class FTPClient: @unchecked Sendable {
             var item = pollfd(fd: fd, events: events, revents: 0)
             let ready = poll(&item, 1, 500)
             if ready > 0 {
-                if item.revents & Int16(POLLNVAL) != 0 { throw FTPError.connectionLost }
+                if item.revents & Int16(POLLNVAL) != 0 { throw RemoteError.connectionLost }
                 return
             }
-            if ready < 0, errno != EINTR { throw FTPError.connectionLost }
-            if Date() >= deadline { throw FTPError.timedOut }
+            if ready < 0, errno != EINTR { throw RemoteError.connectionLost }
+            if Date() >= deadline { throw RemoteError.timedOut }
         }
     }
 
@@ -623,17 +541,6 @@ final class FTPClient: @unchecked Sendable {
     }
 
     // MARK: - Paths
-
-    static func join(_ folder: String, _ name: String) -> String {
-        folder.hasSuffix("/") ? folder + name : folder + "/" + name
-    }
-
-    static func parent(_ path: String) -> String {
-        let parent = (path as NSString).deletingLastPathComponent
-        return parent.isEmpty ? "/" : parent
-    }
-
-    static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
 
     /// The path in a reply such as `257 "/home/a ""b""" is current`.
     static func quotedPath(_ text: String) -> String? {
@@ -655,10 +562,8 @@ final class FTPClient: @unchecked Sendable {
 
 /// Parsing of what servers send back.
 enum FTPListing {
-    static let maxDepth = 100
-
     /// An MLSD line: `type=file;size=12;modify=20261226190000; name`.
-    static func machineLine(_ line: String) -> FTPClient.Entry? {
+    static func machineLine(_ line: String) -> RemoteEntry? {
         guard let space = line.firstIndex(of: " ") else { return nil }
         let name = String(line[line.index(after: space)...])
         guard !name.isEmpty else { return nil }
@@ -669,7 +574,7 @@ enum FTPListing {
         }
         guard let type = facts["type"]?.lowercased(), type != "cdir", type != "pdir" else { return nil }
         let isLink = type.contains("link")
-        return FTPClient.Entry(name: name, isDirectory: type == "dir", isLink: isLink,
+        return RemoteEntry(name: name, isDirectory: type == "dir", isLink: isLink,
                                size: type == "dir" ? nil : facts["size"].flatMap { Int64($0) },
                                modified: facts["modify"].flatMap(date(stamp:)))
     }
@@ -680,7 +585,7 @@ enum FTPListing {
         #"^(\d{2})-(\d{2})-(\d{2,4})\s+(\d{1,2}):(\d{2})\s*([AaPp][Mm])?\s+(<DIR>|\d+)\s+(.+)$"#)
 
     /// A LIST line in the usual Unix or Windows style. Anything else is skipped.
-    static func line(_ line: String, now: Date = Date()) -> FTPClient.Entry? {
+    static func line(_ line: String, now: Date = Date()) -> RemoteEntry? {
         let range = NSRange(line.startIndex..., in: line)
         if let match = unix.firstMatch(in: line, range: range) {
             func part(_ n: Int) -> String? { Range(match.range(at: n), in: line).map { String(line[$0]) } }
@@ -692,7 +597,7 @@ enum FTPListing {
             } else if let day = part(6), let time = part(7) {
                 date = formatter("yyyy-MM-dd HH:mm").date(from: "\(day) \(time)")
             }
-            return FTPClient.Entry(name: name, isDirectory: kind == "d", isLink: kind == "l",
+            return RemoteEntry(name: name, isDirectory: kind == "d", isLink: kind == "l",
                                    size: kind == "-" ? part(2).flatMap { Int64($0) } : nil, modified: date)
         }
         if let match = dos.firstMatch(in: line, range: range) {
@@ -702,7 +607,7 @@ enum FTPListing {
             if year < 100 { year += year < 70 ? 2000 : 1900 }
             if let half = part(6)?.uppercased() { hour = hour % 12 + (half == "PM" ? 12 : 0) }
             let date = formatter("yyyy-MM-dd H:mm").date(from: "\(year)-\(month)-\(day) \(hour):\(minute)")
-            return FTPClient.Entry(name: name, isDirectory: size == "<DIR>", size: Int64(size), modified: date)
+            return RemoteEntry(name: name, isDirectory: size == "<DIR>", size: Int64(size), modified: date)
         }
         return nil
     }

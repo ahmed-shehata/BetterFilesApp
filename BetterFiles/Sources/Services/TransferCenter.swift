@@ -88,7 +88,7 @@ final class TransferCenter {
         checkShared()
     }
 
-    func save(_ batch: SharedInbox.Batch, to server: FTPServer, folder: String) {
+    func save(_ batch: SharedInbox.Batch, to server: RemoteServer, folder: String) {
         var job = TransferJob(operation: .upload, sources: batch.files.map(\.path), destinationFolder: folder,
                               sourceRoot: batch.folder.path, destinationRoot: "/")
         job.destinationName = server.title
@@ -116,7 +116,7 @@ final class TransferCenter {
         }
     }
 
-    func download(_ paths: [String], from server: FTPServer, to folder: URL, destinationRoot: URL, destinationName: String?) {
+    func download(_ paths: [String], from server: RemoteServer, to folder: URL, destinationRoot: URL, destinationName: String?) {
         var job = TransferJob(operation: .download, sources: paths, destinationFolder: folder.path,
                               sourceRoot: "/", destinationRoot: destinationRoot.path)
         job.destinationName = destinationName
@@ -124,7 +124,7 @@ final class TransferCenter {
         startRemote(job)
     }
 
-    func upload(_ sources: [URL], sourceRoot: URL, to server: FTPServer, folder: String) {
+    func upload(_ sources: [URL], sourceRoot: URL, to server: RemoteServer, folder: String) {
         var job = TransferJob(operation: .upload, sources: sources.map(\.path), destinationFolder: folder,
                               sourceRoot: sourceRoot.path, destinationRoot: "/")
         job.destinationName = server.title
@@ -181,7 +181,7 @@ final class TransferCenter {
 
     /// A folder on this server is open and its connection was lost. A copy that
     /// dropped at the same time has its own alert, so there's no second one.
-    func serverDropped(_ server: FTPServer, reason: String) {
+    func serverDropped(_ server: RemoteServer, reason: String) {
         guard active?.job.serverID != server.id,
               !interrupted.contains(where: { $0.serverID == server.id && stopReasons[$0.id] != nil }) else { return }
         raise(TransferAlert(id: server.id, title: "Connection Dropped", message: "\(server.title) is no longer connected. \(reason)"))
@@ -251,7 +251,7 @@ final class TransferCenter {
             if job.operation.isArchive {
                 runner = ArchiveEngine(job: job, password: password, onProgress: report)
             } else if job.operation.isRemote {
-                runner = Self.ftpEngine(job, self, report)
+                runner = Self.remoteEngine(job, self, report)
             } else {
                 let engine = TransferEngine(job: job, onProgress: report)
                 engine.resolveNames = { [weak self] in Self.askAboutNames($0, job, self) }
@@ -338,8 +338,8 @@ final class TransferCenter {
         }
     }
 
-    private nonisolated static func ftpEngine(_ job: TransferJob, _ center: TransferCenter?, _ report: @escaping (TransferEngine.Progress) -> Void) -> FTPEngine {
-        let engine = FTPEngine(job: job, onProgress: report)
+    private nonisolated static func remoteEngine(_ job: TransferJob, _ center: TransferCenter?, _ report: @escaping (TransferEngine.Progress) -> Void) -> RemoteEngine {
+        let engine = RemoteEngine(job: job, onProgress: report)
         engine.resolveNames = { [weak center] in askAboutNames($0, job, center) }
         engine.isDeviceLocked = {
             DispatchQueue.main.sync { !UIApplication.shared.isProtectedDataAvailable }

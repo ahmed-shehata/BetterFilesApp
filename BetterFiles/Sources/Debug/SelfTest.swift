@@ -914,9 +914,9 @@ enum SelfTest {
         let machine = FTPListing.machineLine("type=file;size=12;modify=20261226190000; x y")
         try expect(machine?.name == "x y" && machine?.size == 12 && machine?.modified != nil, "machine listing")
         try expect(FTPListing.passivePort("Entering Passive Mode (10,0,0,2,200,13)") == 51213, "passive port")
-        let address = FTPServer.parse("ftp://me:s%40c@10.0.0.2:2121/g")
+        let address = RemoteServer.parse("ftp://me:s%40c@10.0.0.2:2121/g")
         try expect(address?.host == "10.0.0.2" && address?.port == 2121 && address?.password == "s@c", "address")
-        try expect(FTPEngine.freeName("A.zip", isDirectory: false, taken: ["a.zip", "a 2.zip"]) == "A 3.zip", "free name")
+        try expect(RemoteEngine.freeName("A.zip", isDirectory: false, taken: ["a.zip", "a 2.zip"]) == "A 3.zip", "free name")
         return "ok"
     }
 

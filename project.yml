@@ -16,13 +16,15 @@ packages:
     path: Packages/PLzmaSDK
   CUnrar:
     path: Packages/CUnrar
+  CSMB2:
+    path: Packages/CSMB2
   ZipArchive:
     url: https://github.com/ZipArchive/ZipArchive
     exactVersion: 2.4.2
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.15.0"
+    MARKETING_VERSION: "0.16.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   BetterFiles:
@@ -36,6 +38,7 @@ targets:
       - package: ZIPFoundation
       - package: PLzmaSDK
       - package: CUnrar
+      - package: CSMB2
       - package: ZipArchive
     settings:
       base:
