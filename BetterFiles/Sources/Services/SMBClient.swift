@@ -260,6 +260,11 @@ final class SMBClient: RemoteClient, @unchecked Sendable {
         try check(bf_smb_rename(smb, old, new), smb)
     }
 
+    /// Each shared folder is a place of its own.
+    func canRename(_ path: String, to newPath: String) -> Bool {
+        path.split(separator: "/").first?.lowercased() == newPath.split(separator: "/").first?.lowercased()
+    }
+
     func setModified(_ path: String, _ date: Date) throws {
         let (smb, inside) = try open(path)
         try check(bf_smb_set_modified(smb, inside, date.timeIntervalSince1970), smb)

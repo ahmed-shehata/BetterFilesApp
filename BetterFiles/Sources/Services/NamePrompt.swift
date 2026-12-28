@@ -7,7 +7,7 @@ enum NamePrompt {
 
     static func ask(_ conflicts: [NameConflict], job: TransferJob) async -> [String: NameChoice]? {
         let folder = job.destinationName ?? URL(fileURLWithPath: job.destinationFolder).lastPathComponent
-        let onServer = job.operation == .upload
+        let onServer = job.operation.isToServer
         if conflicts.count > 1 {
             switch await askAll(conflicts, folder: folder, onServer: onServer, others: job.sources.count > conflicts.count) {
             case .all(let choice): return Dictionary(conflicts.map { ($0.source, choice) }, uniquingKeysWith: { first, _ in first })

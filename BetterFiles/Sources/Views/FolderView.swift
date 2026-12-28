@@ -116,8 +116,8 @@ struct FolderView: View {
                                         destinationName: store.shownName(of: destination))
                         endSelection()
                     },
-                    onPickServer: pending.isMove ? nil : { server, folder in
-                        transfers.upload(pending.urls, sourceRoot: route.root, to: server, folder: folder)
+                    onPickServer: { server, folder in
+                        transfers.upload(pending.urls, sourceRoot: route.root, to: server, folder: folder, isMove: pending.isMove)
                         endSelection()
                     }
                 )

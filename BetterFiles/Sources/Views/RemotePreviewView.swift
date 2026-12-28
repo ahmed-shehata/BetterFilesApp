@@ -44,7 +44,7 @@ struct RemotePreviewView: View {
                         Button("Done") { dismiss() }.accessibilityIdentifier("closePreview")
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        Button("Copy To…", systemImage: "square.and.arrow.down") { close(then: onCopy) }
+                        Button("Copy To…", systemImage: "doc.on.doc") { close(then: onCopy) }
                         Button("Share", systemImage: "square.and.arrow.up") { close(then: onShare) }
                     }
                 }

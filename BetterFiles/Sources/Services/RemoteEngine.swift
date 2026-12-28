@@ -13,7 +13,17 @@ private struct ReplaceRefused: LocalizedError {
     var errorDescription: String? { "\(reason) The old file is still on the server, now called “\(oldName)”." }
 }
 
-/// Copies files to or from a saved server as a queued, resumable job.
+/// The server won't rename this to where it should go, so it has to be copied.
+private struct RenameRefused: Error {}
+
+/// Copies files to, from or between saved servers as a queued, resumable job.
+///
+/// Between two servers, each file passes through this device's memory. On one
+/// server, moves are renames where possible.
+///
+/// Moves delete an original only after checking, at that moment, that it's
+/// unchanged and that the copy has its exact size. If a server can't tell, the
+/// original stays.
 ///
 /// Downloads go to a hidden file and get their real name only once complete.
 /// Servers don't offer checksums, so each copy is checked by size. If the connection
@@ -22,11 +32,14 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
     private(set) var job: TransferJob
     private let onProgress: (TransferEngine.Progress) -> Void
     private let makeClient: () -> RemoteClient?
+    private let makeSource: () -> RemoteClient?
     private let fm = FileManager.default
 
     // Cancelling can arrive on any thread.
     private let lock = NSLock()
     private var client: RemoteClient?
+    /// For copies between servers, the one the files come from.
+    private var source: RemoteClient?
     private var aborted = false
 
     private var progress = TransferEngine.Progress()
@@ -59,32 +72,42 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
     /// Self-test: seconds to wait before reconnecting.
     var retryDelay: TimeInterval = 2
 
-    init(job: TransferJob, makeClient: (() -> RemoteClient?)? = nil,
+    init(job: TransferJob, makeClient: (() -> RemoteClient?)? = nil, makeSource: (() -> RemoteClient?)? = nil,
          onProgress: @escaping (TransferEngine.Progress) -> Void = { _ in }) {
         self.job = job
         self.onProgress = onProgress
         let id = job.serverID
         self.makeClient = makeClient ?? { RemoteServerStore.client(for: id) }
+        let sourceID = job.sourceServerID
+        self.makeSource = makeSource ?? { RemoteServerStore.client(for: sourceID) }
     }
 
     func abort() {
         lock.withLock {
             aborted = true
             client?.abort()
+            source?.abort()
         }
     }
 
     func run() throws -> TransferJob {
-        defer { lock.withLock { client }?.disconnect() }
+        defer {
+            lock.withLock { client }?.disconnect()
+            lock.withLock { source }?.disconnect()
+        }
         if job.homePath == nil { job.homePath = NSHomeDirectory() }
         if !job.planned {
             progress.verb = "Looking in"
-            progress.current = job.operation == .download ? RemotePath.name(job.sources.first ?? "") : (job.destinationName ?? "")
+            progress.current = job.operation == .upload ? (job.destinationName ?? "") : RemotePath.name(job.sources.first ?? "")
             report(force: true)
             do {
                 try retrying { _ in
                     self.job.items = []
-                    try self.job.operation == .download ? self.planDownload() : self.planUpload()
+                    switch self.job.operation {
+                    case .download: try self.planDownload()
+                    case .relay: try self.planRelay()
+                    default: try self.planUpload()
+                    }
                 }
             } catch let dropped as ConnectionDropped {
                 job.items = []
@@ -95,7 +118,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         }
 
         progress = TransferEngine.Progress(filesTotal: job.fileCount, bytesTotal: job.totalBytes)
-        progress.verb = job.operation == .download ? "Downloading" : "Uploading"
+        progress.verb = job.isMove ? "Moving" : job.operation == .download ? "Downloading" : job.operation == .upload ? "Uploading" : "Copying"
         for item in job.items where item.kind != .directory && (item.state == .done || item.state == .failed) {
             progress.filesDone += 1
             progress.bytesDone += item.size
@@ -103,8 +126,13 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         if job.operation == .download { try checkSpace() }
         report(force: true)
 
-        // "Verified" is an upload that arrived but hasn't replaced the old file yet.
-        for index in job.items.indices where job.items[index].state == .pending || job.items[index].state == .verified {
+        // "Verified" is a file that arrived, but hasn't replaced the old one or
+        // had its original deleted yet.
+        var next = 0
+        while next < job.items.count {
+            let index = next
+            next += 1
+            guard job.items[index].state == .pending || job.items[index].state == .verified else { continue }
             let item = job.items[index]
             if item.kind != .directory {
                 progress.current = RemotePath.name(item.destination)
@@ -115,20 +143,25 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             do {
                 try retrying { client in
                     switch (self.job.operation, item.kind) {
+                    case (_, .rename): try self.renameOnServer(index, client)
                     case (.download, .directory):
                         try self.fm.createDirectory(atPath: item.destination, withIntermediateDirectories: true)
-                    case (.download, _): try self.download(index, client)
                     case (_, .directory): try self.makeRemoteFolder(item.destination, client)
-                    default:
-                        if self.job.items[index].state == .pending { try self.upload(index, client) }
-                        if item.isReplacing {
-                            self.job.items[index].state = .verified
-                            try self.save()
-                            try self.putInPlace(index, client)
-                        }
+                    default: try self.transfer(index, client)
                     }
                 }
                 job.items[index].state = .done
+            } catch is RenameRefused {
+                do {
+                    try expand(index)
+                    next = index
+                } catch let error where !(error is ConnectionDropped || error is CancellationError) {
+                    job.items[index].state = .failed
+                    job.items[index].note = error.localizedDescription
+                    progress.filesDone += 1
+                }
+                try save()
+                continue
             } catch let dropped as ConnectionDropped {
                 // The server is gone. Keep the job so it can be resumed, rather
                 // than failing every remaining file one by one.
@@ -142,7 +175,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
                 try? save()
                 throw CancellationError()
             } catch {
-                if job.operation == .upload, item.isReplacing, item.kind == .file {
+                if job.operation.isToServer, item.isReplacing, item.kind == .file {
                     // The old file is still there, so the new one isn't needed.
                     try? lock.withLock { client }?.deleteFile(Self.replacementPath(for: item))
                 }
@@ -158,6 +191,8 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             progress.currentSize = 0
             progress.currentFraction = 0
         }
+
+        if job.isMove { try removeEmptySourceFolders() }
 
         progress.current = ""
         progress.bytesPerSecond = nil
@@ -191,9 +226,10 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
                 //
                 // Stopping also breaks the connection; that isn't a drop.
                 try checkAborted()
-                let old = lock.withLock { client }
-                log("Connection lost: \(error.kind)\((old as? FTPClient)?.lastErrno.map { ", errno \($0)" } ?? ""), \(moved - before) bytes since the last one")
-                old?.disconnect()
+                let old = lock.withLock { [client, source] }
+                let codes = old.compactMap { ($0 as? FTPClient)?.lastErrno }.map { ", errno \($0)" }.joined()
+                log("Connection lost: \(error.kind)\(codes), \(moved - before) bytes since the last one")
+                old.forEach { $0?.disconnect() }
                 if moved > before { lastMoved = Date() }
                 if isInBackground(), Date().timeIntervalSince(lastMoved) < backgroundPatience, moved == before || drops < 20 {
                     // Wi-Fi can rest for a while when the screen goes off. These
@@ -263,6 +299,21 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         return fresh
     }
 
+    private func connectedSource() throws -> RemoteClient {
+        try checkAborted()
+        if let source = lock.withLock({ source }) {
+            try source.ensureConnected()
+            return source
+        }
+        guard let fresh = makeSource() else { throw RemoteError.serverRemoved }
+        try lock.withLock {
+            if aborted { throw CancellationError() }
+            source = fresh
+        }
+        try fresh.connect()
+        return fresh
+    }
+
     private func checkAborted() throws {
         if lock.withLock({ aborted }) || Task.isCancelled { throw CancellationError() }
     }
@@ -320,7 +371,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         var conflicts: [NameConflict] = []
         for path in job.sources {
             let parent = RemotePath.parent(path)
-            let siblings = try listings[parent] ?? client.list(parent)
+            let siblings = try listings[parent] ?? client.list(parent, findLinks: job.isMove)
             listings[parent] = siblings
             guard let entry = siblings.first(where: { $0.name == RemotePath.name(path) }) else { continue }
             found[path] = entry
@@ -337,6 +388,10 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             guard let entry = found[path] else {
                 job.items.append(TransferItem(kind: .file, source: path, destination: "", state: .failed,
                                               note: TransferError.missingSource.localizedDescription))
+                continue
+            }
+            if job.isMove, entry.isLink, entry.isDirectory {
+                job.items.append(Self.linkedFolder(path))
                 continue
             }
             try add(path, entry, in: folder, replacing: choices?[path] == .replace, depth: 0)
@@ -432,8 +487,133 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
 
         var top: RemoteNames? = names
         for source in job.sources {
+            if job.isMove, NameConflict.isLink(URL(fileURLWithPath: source)), isFolder(URL(fileURLWithPath: source)) {
+                job.items.append(Self.linkedFolder(source))
+                continue
+            }
             try add(URL(fileURLWithPath: source), in: job.destinationFolder, names: &top, replacing: choices?[source] == .replace, depth: 0)
         }
+    }
+
+    /// Moving through a link would delete files that live somewhere else.
+    private static func linkedFolder(_ path: String) -> TransferItem {
+        TransferItem(kind: .file, source: path, destination: "", state: .failed,
+                     note: "This is a link to a folder somewhere else, so it can't be moved. Copy it instead.")
+    }
+
+    private func planRelay() throws {
+        let client = try connected()
+        // On the same server one connection is enough for looking around.
+        let isSameServer = job.sourceServerID == job.serverID
+        let source = isSameServer ? client : try connectedSource()
+        if isSameServer {
+            for path in job.sources {
+                if RemotePath.isSame(job.destinationFolder, orInside: path) {
+                    throw RemoteError.failed("“\(RemotePath.name(path))” can't go inside itself.")
+                }
+                if job.isMove, RemotePath.isSame(RemotePath.parent(path), as: job.destinationFolder) {
+                    throw RemoteError.failed("“\(RemotePath.name(path))” is already in this folder.")
+                }
+            }
+        }
+
+        func kind(_ entry: RemoteEntry, _ old: RemoteEntry) -> NameConflict.Kind {
+            guard entry.isDirectory == old.isDirectory, !old.isLink else { return .different }
+            return entry.isDirectory ? (entry.isLink ? .different : .folder) : .file
+        }
+
+        func add(_ path: String, _ entry: RemoteEntry, in folder: String, names: inout RemoteNames, replacing: Bool, depth: Int) throws {
+            try checkAborted()
+            guard depth < RemotePath.maxDepth else { throw RemoteError.tooDeep }
+            var name = entry.name
+            var old: NameConflict.Kind?
+            if replacing, let there = names.old(name), kind(entry, there) != .different {
+                old = kind(entry, there)
+                name = there.name
+                names.claim(there)
+            } else {
+                name = Self.freeName(name, isDirectory: entry.isDirectory, taken: names.taken)
+            }
+            names.reserve(name)
+            let target = RemotePath.join(folder, name)
+            let renames = isSameServer && job.isMove && client.canRename(path, to: target)
+            if old != .folder {
+                if renames {
+                    job.items.append(TransferItem(kind: .rename, source: path, destination: target,
+                                                  replaces: old == .file ? true : nil))
+                } else {
+                    job.items += try tree(path, entry, to: target, replacing: old == .file, source)
+                }
+                return
+            }
+            job.items.append(TransferItem(kind: .directory, source: path, destination: target))
+            var inside = RemoteNames(try client.list(target, findLinks: true))
+            for child in try source.list(path, findLinks: true) {
+                if child.isLink, child.isDirectory, !renames { continue }
+                try add(RemotePath.join(path, child.name), child, in: target, names: &inside, replacing: true, depth: depth + 1)
+            }
+        }
+
+        var names = RemoteNames(try client.list(job.destinationFolder, findLinks: true))
+        var listings: [String: [RemoteEntry]] = [:]
+        var found: [String: RemoteEntry] = [:]
+        var conflicts: [NameConflict] = []
+        for path in job.sources {
+            let parent = RemotePath.parent(path)
+            let siblings = try listings[parent] ?? source.list(parent, findLinks: true)
+            listings[parent] = siblings
+            guard let entry = siblings.first(where: { $0.name == RemotePath.name(path) }) else { continue }
+            found[path] = entry
+            guard let old = names.old(entry.name) else { continue }
+            conflicts.append(NameConflict(source: path, name: entry.name, kind: kind(entry, old), oldSize: old.size, oldDate: old.modified,
+                                          newSize: entry.size, newDate: entry.modified))
+        }
+        try choose(conflicts)
+
+        for path in job.sources {
+            guard let entry = found[path] else {
+                job.items.append(TransferItem(kind: .file, source: path, destination: "", state: .failed,
+                                              note: TransferError.missingSource.localizedDescription))
+                continue
+            }
+            try add(path, entry, in: job.destinationFolder, names: &names, replacing: choices?[path] == .replace, depth: 0)
+        }
+    }
+
+    /// Everything to copy for one item on a server that gets a new place on
+    /// another: itself, and what's inside if it's a folder.
+    private func tree(_ path: String, _ entry: RemoteEntry, to target: String, replacing: Bool, _ source: RemoteClient,
+                      depth: Int = 0) throws -> [TransferItem] {
+        try checkAborted()
+        guard depth < RemotePath.maxDepth else { throw RemoteError.tooDeep }
+        guard entry.isDirectory else {
+            return [TransferItem(kind: .file, source: path, destination: target, size: entry.size ?? 0,
+                                 modifiedTime: entry.modified?.timeIntervalSinceReferenceDate, replaces: replacing ? true : nil)]
+        }
+        if job.isMove, entry.isLink { return [Self.linkedFolder(path)] }
+        var items = [TransferItem(kind: .directory, source: path, destination: target)]
+        for child in try source.list(path, findLinks: true) {
+            // A link to a folder could lead back here, so only follow ones picked by hand.
+            if child.isLink, child.isDirectory { continue }
+            items += try tree(RemotePath.join(path, child.name), child, to: RemotePath.join(target, child.name),
+                              replacing: false, source, depth: depth + 1)
+        }
+        return items
+    }
+
+    /// Swaps an item that can't be renamed for the copies that do the same.
+    private func expand(_ index: Int) throws {
+        let item = job.items[index]
+        var items: [TransferItem] = []
+        try retrying { client in
+            guard let entry = try client.list(RemotePath.parent(item.source), findLinks: true)
+                .first(where: { $0.name == RemotePath.name(item.source) }) else { throw TransferError.missingSource }
+            items = try self.tree(item.source, entry, to: item.destination, replacing: item.isReplacing, client)
+        }
+        job.items.replaceSubrange(index...index, with: items)
+        progress.filesTotal = job.fileCount
+        progress.bytesTotal = job.totalBytes
+        progress.filesDone += items.filter { $0.state == .failed }.count
     }
 
     /// Never overwrite: "name 2.ext" if the server already has "name.ext".
@@ -458,6 +638,288 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         let folder = URL(fileURLWithPath: job.destinationFolder, isDirectory: true)
         guard needed > 0, let available = FileService.freeSpace(at: folder), available < needed + FileService.spareSpace else { return }
         throw TransferError.notEnoughSpace(needed: needed + FileService.spareSpace, available: available)
+    }
+
+    // MARK: - One file
+
+    private func transfer(_ index: Int, _ client: RemoteClient) throws {
+        if job.items[index].state == .pending {
+            switch job.operation {
+            case .download: try download(index, client)
+            case .relay: try relay(index, client)
+            default: try upload(index, client)
+            }
+        }
+        let swaps = job.operation.isToServer && job.items[index].isReplacing
+        guard swaps || job.isMove else { return }
+        job.items[index].state = .verified
+        try save()
+        if swaps {
+            if job.operation == .relay { try checkNotSameFile(index) }
+            try putInPlace(index, client)
+        }
+        if job.isMove { try removeSource(index, client) }
+    }
+
+    private struct Found {
+        var exists: Bool
+        var size: Int64?
+    }
+
+    private func look(_ path: String, _ client: RemoteClient) throws -> Found {
+        if let size = try client.size(path) { return Found(exists: true, size: size) }
+        let entry = try client.list(RemotePath.parent(path)).first { $0.name == RemotePath.name(path) }
+        return Found(exists: entry != nil, size: entry?.size)
+    }
+
+    /// Deletes the original of a file that has arrived. Checks both ends first,
+    /// since time may have passed. Fine to repeat.
+    private func removeSource(_ index: Int, _ client: RemoteClient) throws {
+        let item = job.items[index]
+        func kept(_ reason: String) -> RemoteError { .failed("It was copied, but the original was kept. \(reason)") }
+
+        let original: Int64?
+        let owner: RemoteClient?
+        if job.operation == .upload {
+            owner = nil
+            guard fm.fileExists(atPath: item.source) else { return }
+            let details = FileDetails(current: URL(fileURLWithPath: item.source))
+            guard details.modified?.timeIntervalSinceReferenceDate == item.modifiedTime else { throw kept("It changed during the move.") }
+            original = details.size
+        } else {
+            let remote = job.operation == .relay ? try connectedSource() : client
+            owner = remote
+            let found = try look(item.source, remote)
+            guard found.exists else { return }
+            original = found.size
+        }
+        let copy = job.operation == .download
+            ? FileDetails(current: URL(fileURLWithPath: item.destination)).size
+            : try look(item.destination, client).size
+        guard let original, let copy else { throw kept("The server doesn't give file sizes, so the copy couldn't be checked.") }
+        guard original == copy, copy == item.size else { throw kept("The copy is \(copy) bytes but the original is \(original).") }
+
+        do {
+            if let owner {
+                try owner.deleteFile(item.source)
+            } else {
+                try FileService.coordinateRemove(URL(fileURLWithPath: item.source))
+            }
+        } catch let error as RemoteError where error.isRefusal && !error.isConnectionLoss && !error.isTemporaryRefusal {
+            throw kept(error.localizedDescription)
+        }
+    }
+
+    /// Deletes the folders a move has emptied, innermost first. A folder with
+    /// anything left in it stays.
+    private func removeEmptySourceFolders() throws {
+        let folders = job.items.indices.filter { job.items[$0].kind == .directory && job.items[$0].state == .done }.reversed()
+        guard !folders.isEmpty else { return }
+        let failed = job.items.filter { $0.state == .failed }.map(\.source)
+        for index in folders {
+            let path = job.items[index].source
+            var isGone = false
+            if job.operation == .upload {
+                // Only ever removes an empty folder.
+                isGone = rmdir(path) == 0 || errno == ENOENT
+            } else {
+                try retrying { client in
+                    let remote = self.job.operation == .relay ? try self.connectedSource() : client
+                    do {
+                        // Some servers would delete what's inside too, so look first.
+                        guard try remote.list(path).isEmpty else { return }
+                        try remote.deleteEmptyFolder(path)
+                        isGone = true
+                    } catch let error as RemoteError where error.isRefusal && !error.isConnectionLoss {
+                        let siblings = try? remote.list(RemotePath.parent(path))
+                        isGone = siblings.map { !$0.contains { $0.name == RemotePath.name(path) } } ?? false
+                    }
+                }
+            }
+            if !isGone, !failed.contains(where: { $0.hasPrefix(path + "/") }) {
+                job.items[index].state = .failed
+                job.items[index].note = "The files were moved, but the old folder was kept because it isn't empty or can't be deleted."
+            }
+        }
+    }
+
+    // MARK: - Moving on one server
+
+    private func names(in folder: String, _ client: RemoteClient) throws -> Set<String> { Set(try client.list(folder).map(\.name)) }
+
+    private func renameOnServer(_ index: Int, _ client: RemoteClient) throws {
+        let item = job.items[index]
+        if item.isReplacing { return try renameOver(index, client) }
+        var target = item.destination
+        if item.started == true {
+            // The connection may have dropped after it was done, but before the server said so.
+            let isHere = try names(in: RemotePath.parent(item.source), client).contains(RemotePath.name(item.source))
+            let isThere = try names(in: RemotePath.parent(target), client).contains(RemotePath.name(target))
+            if !isHere, isThere { return }
+            if !isHere { throw TransferError.missingSource }
+        }
+        // Many servers would replace a file without asking.
+        if try client.size(target) != nil {
+            let folder = RemotePath.parent(target)
+            let taken = Set(try client.list(folder).map { $0.name.lowercased() })
+            target = RemotePath.join(folder, Self.freeName(RemotePath.name(target), isDirectory: false, taken: taken))
+            job.items[index].destination = target
+        }
+        job.items[index].started = true
+        try save()
+        do {
+            try client.rename(item.source, to: target)
+        } catch let error as RemoteError where Self.meansCopyInstead(error) {
+            guard try names(in: RemotePath.parent(item.source), client).contains(RemotePath.name(item.source)) else { throw TransferError.missingSource }
+            throw RenameRefused()
+        }
+    }
+
+    /// Servers refuse to rename across disks, and don't say that's why.
+    private static func meansCopyInstead(_ error: RemoteError) -> Bool {
+        if case .refused(let code, _) = error { code >= 500 } else { false }
+    }
+
+    /// Moves a file over one with the same name. The old file is renamed first
+    /// and deleted last. Looks at what's there, so it can continue after a drop.
+    private func renameOver(_ index: Int, _ client: RemoteClient) throws {
+        let item = job.items[index]
+        let place = item.destination
+        let old = Self.replacementPath(for: item, "old")
+        func isHere() throws -> Bool { try names(in: RemotePath.parent(item.source), client).contains(RemotePath.name(item.source)) }
+
+        var present = try names(in: RemotePath.parent(place), client)
+        let hasOld = present.contains(RemotePath.name(old)), hasPlace = present.contains(RemotePath.name(place))
+        if try isHere() {
+            if hasOld, hasPlace { throw RemoteError.failed("Something else has taken its name.") }
+            if hasPlace { try client.rename(place, to: old) }
+            do {
+                // Gone now? Then a link made one file look like two.
+                guard try isHere() else { throw RemoteError.failed("This is the same file, so there's nothing to replace.") }
+                try client.rename(item.source, to: place)
+            } catch let error as RemoteError where !error.isConnectionLoss {
+                if hasOld || hasPlace {
+                    do {
+                        try client.rename(old, to: place)
+                    } catch let undo as RemoteError where !undo.isConnectionLoss {
+                        throw ReplaceRefused(oldName: RemotePath.name(old), reason: error.localizedDescription)
+                    }
+                }
+                if Self.meansCopyInstead(error) { throw RenameRefused() }
+                throw error
+            }
+        } else if !hasPlace {
+            if hasOld { try client.rename(old, to: place) }
+            throw TransferError.missingSource
+        }
+        present = try names(in: RemotePath.parent(place), client)
+        if present.contains(RemotePath.name(place)), present.contains(RemotePath.name(old)) { try deleteReplaced(old, index, client) }
+    }
+
+    // MARK: - Between servers
+
+    /// Two saved servers can lead to the same files. Replacing a file with itself
+    /// and then deleting the "original" would lose it, so see whether the
+    /// new copy also turns up next to the original.
+    private func checkNotSameFile(_ index: Int) throws {
+        let item = job.items[index]
+        let copy = RemotePath.name(Self.replacementPath(for: item))
+        if try names(in: RemotePath.parent(item.source), connectedSource()).contains(copy) {
+            throw RemoteError.failed("This is the same file, so there's nothing to replace.")
+        }
+    }
+
+    private func relay(_ index: Int, _ client: RemoteClient) throws {
+        let source = try connectedSource()
+        let item = job.items[index]
+        let found = try look(item.source, source)
+        guard found.exists else { throw TransferError.missingSource }
+        let path = try claimName(index, client)
+
+        // Continue only a copy this job started, of a file that hasn't changed since.
+        var offset: Int64 = 0
+        if item.started == true, let size = found.size, item.size == size, let have = try remoteSize(path, client), have <= size {
+            let modified = try source.list(RemotePath.parent(item.source)).first { $0.name == RemotePath.name(item.source) }?.modified
+            if modified?.timeIntervalSinceReferenceDate == item.modifiedTime { offset = have }
+        }
+        if let size = found.size { setSize(size, index) }
+        job.items[index].started = true
+        try save()
+
+        var total = offset
+        if found.size == nil || offset < found.size! || offset == 0 {
+            total = try pass(item.source, source, to: path, from: offset, size: found.size, client)
+        }
+        if let size = found.size, total < size { throw RemoteError.connectionLost }
+        var arrived = try remoteSize(path, client)
+        if let first = arrived, first != total, offset > 0 {
+            // The server says it can resume but didn't do it properly. Send it whole.
+            total = try pass(item.source, connectedSource(), to: path, from: 0, size: found.size, client)
+            arrived = try remoteSize(path, client)
+        }
+        if let arrived {
+            guard arrived == total, arrived == found.size ?? arrived else {
+                throw RemoteError.sizeMismatch(expected: found.size ?? total, actual: arrived)
+            }
+        }
+        if found.size == nil { setSize(total, index) }
+        if arrived == nil || found.size == nil {
+            job.items[index].note = "The server didn't give a size, so this copy couldn't be checked."
+        }
+        if let time = item.modifiedTime { try? client.setModified(path, Date(timeIntervalSinceReferenceDate: time)) }
+    }
+
+    /// Downloads and uploads at the same time. Returns how long the copy is now.
+    private func pass(_ from: String, _ source: RemoteClient, to path: String, from offset: Int64, size: Int64?,
+                      _ client: RemoteClient) throws -> Int64 {
+        let pipe = RemotePipe()
+        let finished = DispatchSemaphore(value: 0)
+        var isRunning = false
+        var position = offset
+        do {
+            try client.upload(path, from: offset) { begin in
+                position = begin
+                isRunning = true
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        // Starts over if this server can't resume: drop what's already there.
+                        var skip: Int64 = 0
+                        try source.download(from, from: begin) { real in
+                            skip = begin - real
+                        } chunk: { bytes in
+                            let dropped = Int(min(skip, Int64(bytes.count)))
+                            skip -= Int64(dropped)
+                            try pipe.write(UnsafeRawBufferPointer(rebasing: bytes[dropped...]))
+                        }
+                        pipe.finish()
+                    } catch {
+                        pipe.finish(error)
+                    }
+                    finished.signal()
+                }
+            } next: { buffer in
+                try pipe.read(into: buffer)
+            } sent: { count in
+                position += Int64(count)
+                self.advance(Int64(count), at: position, of: size)
+            }
+        } catch {
+            let hadEnded = pipe.hasEnded
+            pipe.close()
+            if isRunning {
+                if !hadEnded {
+                    // It may be stuck waiting for its server. Make a new one next time.
+                    source.abort()
+                    lock.withLock { self.source = nil }
+                }
+                finished.wait()
+                if !hadEnded { source.disconnect() }
+            }
+            try checkAborted()
+            throw (error as? PipeSourceError)?.error ?? error
+        }
+        finished.wait()
+        return position
     }
 
     // MARK: - Download
@@ -556,20 +1018,12 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
 
     private func send(_ url: URL, _ index: Int, _ client: RemoteClient) throws {
         guard fm.fileExists(atPath: url.path) else { throw TransferError.missingSource }
-        let isReplacing = job.items[index].isReplacing
-        var path = isReplacing ? Self.replacementPath(for: job.items[index]) : job.items[index].destination
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let size = Int64(try file.seekToEnd())
         let modified = FileDetails(current: url).modified
 
-        // Something else may have taken this name since the job was planned.
-        if !isReplacing, job.items[index].started != true, try client.size(path) != nil {
-            let folder = RemotePath.parent(path)
-            let taken = Set(try client.list(folder).map { $0.name.lowercased() })
-            path = RemotePath.join(folder, Self.freeName(RemotePath.name(path), isDirectory: false, taken: taken))
-            job.items[index].destination = path
-        }
+        let path = try claimName(index, client)
 
         // Continue only a copy this job started, of a file that hasn't changed since.
         var offset: Int64 = 0
@@ -598,6 +1052,18 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             job.items[index].note = "The server didn't give a size, so this copy couldn't be checked."
         }
         if let modified { try? client.setModified(path, modified) }
+    }
+
+    /// Where to upload this file. Something else may have taken its name since the job was planned.
+    private func claimName(_ index: Int, _ client: RemoteClient) throws -> String {
+        let item = job.items[index]
+        if item.isReplacing { return Self.replacementPath(for: item) }
+        guard item.started != true, try client.size(item.destination) != nil else { return item.destination }
+        let folder = RemotePath.parent(item.destination)
+        let taken = Set(try client.list(folder).map { $0.name.lowercased() })
+        let path = RemotePath.join(folder, Self.freeName(RemotePath.name(item.destination), isDirectory: false, taken: taken))
+        job.items[index].destination = path
+        return path
     }
 
     /// "photo (new 1a2b3c4d).jpg", next to the file it will replace. The name
@@ -641,12 +1107,14 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             present = try names()
         }
         guard has(place, present) else { throw TransferError.missingSource }
-        if has(old, present) {
-            do {
-                try client.deleteFile(old)
-            } catch let error as RemoteError where !error.isConnectionLoss {
-                job.items[index].note = "The server wouldn't delete the old file. It's now called “\(RemotePath.name(old))”."
-            }
+        if has(old, present) { try deleteReplaced(old, index, client) }
+    }
+
+    private func deleteReplaced(_ old: String, _ index: Int, _ client: RemoteClient) throws {
+        do {
+            try client.deleteFile(old)
+        } catch let error as RemoteError where !error.isConnectionLoss {
+            job.items[index].note = "The server wouldn't delete the old file. It's now called “\(RemotePath.name(old))”."
         }
     }
 

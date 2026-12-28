@@ -23,6 +23,8 @@ protocol RemoteClient: AnyObject, Sendable {
     func deleteFile(_ path: String) throws
     func deleteEmptyFolder(_ path: String) throws
     func rename(_ path: String, to newPath: String) throws
+    /// False if these are in different places that can't be moved between by renaming.
+    func canRename(_ path: String, to newPath: String) -> Bool
     func setModified(_ path: String, _ date: Date) throws
 
     /// Downloads from `offset` to the end, handing over each chunk as it arrives.
@@ -36,6 +38,7 @@ protocol RemoteClient: AnyObject, Sendable {
 
 extension RemoteClient {
     func list(_ path: String) throws -> [RemoteEntry] { try list(path, findLinks: false) }
+    func canRename(_ path: String, to newPath: String) -> Bool { true }
 
     /// Deletes a file, or a folder with everything in it. Links are removed, not followed.
     func deleteTree(_ path: String, entry: RemoteEntry, depth: Int = 0) throws {
@@ -87,6 +90,16 @@ enum RemotePath {
     }
 
     static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+
+    /// Whether `path` is `folder` or somewhere inside it. Ignores case, because many servers do.
+    static func isSame(_ path: String, orInside folder: String) -> Bool {
+        let path = parts(path), folder = parts(folder)
+        return path.starts(with: folder)
+    }
+
+    static func isSame(_ one: String, as other: String) -> Bool { parts(one) == parts(other) }
+
+    private static func parts(_ path: String) -> [String] { path.split(separator: "/").map { $0.lowercased() } }
 }
 
 enum RemoteError: LocalizedError {

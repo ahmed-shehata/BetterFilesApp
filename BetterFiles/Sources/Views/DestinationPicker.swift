@@ -7,10 +7,12 @@ struct DestinationPicker: View {
     let actionTitle: String
     let excluded: Set<URL>
     let onPick: (URL, URL) -> Void
-    /// Also offer saved servers, for copies.
+    /// Also offer saved servers.
     var onPickServer: ((RemoteServer, String) -> Void)?
     /// Show the last places used, which save with one tap.
     var showsRecents = false
+    /// Places on servers where these items can't go, like a folder inside itself.
+    var isRemoteBlocked: (RemoteServer, String) -> Bool = { _, _ in false }
     var onCancel: () -> Void = {}
 
     @Environment(LocationStore.self) private var store
@@ -68,7 +70,7 @@ struct DestinationPicker: View {
                 }
             }
             .navigationDestination(for: RemoteRoute.self) { route in
-                RemoteDestinationView(route: route, actionTitle: actionTitle, onCreate: { path.append($0) }) { folder in
+                RemoteDestinationView(route: route, actionTitle: actionTitle, isBlocked: { isRemoteBlocked(route.server, $0) }, onCreate: { path.append($0) }) { folder in
                     pick(route.server, folder)
                 }
             }

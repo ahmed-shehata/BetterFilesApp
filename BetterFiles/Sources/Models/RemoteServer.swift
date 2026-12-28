@@ -150,6 +150,18 @@ final class RemoteServerStore {
         }
     }
 
+    /// Updates favorites after a move away from a server.
+    func filesMoved(_ job: TransferJob) {
+        guard let server = job.remoteSource.flatMap(server) else { return }
+        for item in job.items where item.state == .done {
+            switch item.kind {
+            case .rename: folderRenamed(item.source, to: item.destination, on: server)
+            case .directory: favorites.removeAll { $0.serverID == server.id && $0.path == item.source }
+            case .file: break
+            }
+        }
+    }
+
     /// Drops favorites that were just deleted from the server.
     func foldersDeleted(_ paths: [String], on server: RemoteServer) {
         favorites.removeAll { favorite in

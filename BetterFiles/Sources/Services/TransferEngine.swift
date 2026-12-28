@@ -8,7 +8,7 @@ struct TransferItem: Codable, Identifiable, Hashable {
         case directory
         /// Verified file copy (and, for moves, verified removal of the source).
         case file
-        /// Atomic rename inside one location; no data is copied.
+        /// Atomic rename inside one location or server; no data is copied.
         case rename
     }
 
@@ -34,7 +34,7 @@ struct TransferItem: Codable, Identifiable, Hashable {
     /// which then re-hash the source instead. Seconds since 2001 as a number:
     /// journals store dates to the whole second, which is too coarse here.
     var modifiedTime: Double?
-    /// Uploads: part of this file may already be on the server.
+    /// To a server: part of this file may already be there. Renames: it may already have happened.
     var started: Bool?
     /// The user chose to replace the file at `destination`. The new one is
     /// completed under a temporary name first, so the old one stays until then.
@@ -62,6 +62,8 @@ struct TransferJob: Codable, Identifiable, Hashable {
         case download
         /// Copy to the server `serverID`; destinations are paths on it.
         case upload
+        /// Copy from the server `sourceServerID` to `serverID`, which can be the same one.
+        case relay
 
         var noun: String {
             switch self {
@@ -71,10 +73,13 @@ struct TransferJob: Codable, Identifiable, Hashable {
             case .extract: "Uncompress"
             case .download: "Download"
             case .upload: "Upload"
+            case .relay: "Copy"
             }
         }
 
-        var isRemote: Bool { self == .download || self == .upload }
+        var isRemote: Bool { self == .download || self == .upload || self == .relay }
+        /// Whether the files end up on a server.
+        var isToServer: Bool { self == .upload || self == .relay }
         var isArchive: Bool { self == .compress || self == .extract }
     }
 
@@ -94,6 +99,10 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var destinationName: String?
     /// The saved server a download or upload uses.
     var serverID: UUID?
+    /// The server a `.relay` copies from.
+    var sourceServerID: UUID?
+    /// Moves to or from a server: delete each original once its copy is confirmed.
+    var removesSource: Bool?
     /// The share these files came from. Its copies are cleared once they're saved.
     var sharedBatch: UUID?
     var items: [TransferItem] = []
@@ -101,15 +110,19 @@ struct TransferJob: Codable, Identifiable, Hashable {
     var createdAt = Date()
     var finishedAt: Date?
 
-    var isMove: Bool { operation == .move }
+    var isMove: Bool { operation == .move || removesSource == true }
+    var noun: String { isMove ? "Move" : operation.noun }
+    /// The saved server the originals are on.
+    var remoteSource: UUID? { operation == .download ? serverID : sourceServerID }
 
     var title: String {
         let count = sources.count == 1 ? "“\(URL(fileURLWithPath: sources[0]).lastPathComponent)”" : "\(sources.count) items"
         let folder = destinationName ?? URL(fileURLWithPath: destinationFolder).lastPathComponent
         if sharedBatch != nil { return "Save \(count) to \(folder)" }
+        if isMove { return "Move \(count) to \(folder)" }
         switch operation {
-        case .copy: return "Copy \(count) to \(folder)"
-        case .move: return "Move \(count) to \(folder)"
+        case .copy, .relay: return "Copy \(count) to \(folder)"
+        case .move: return ""  // Handled above.
         case .duplicate: return "Duplicate \(count)"
         case .compress:
             let lock = isProtected == true ? " with password" : ""
@@ -121,7 +134,7 @@ struct TransferJob: Codable, Identifiable, Hashable {
     }
 
     /// Copies here are compared by checksum. Servers offer none, so those are only checked by size.
-    var doneWord: String { operation.isRemote ? "copied" : "verified" }
+    var doneWord: String { operation.isRemote ? (isMove ? "moved" : "copied") : "verified" }
 
     var fileCount: Int { items.filter { $0.kind != .directory }.count }
     var failedCount: Int { items.filter { $0.state == .failed }.count }

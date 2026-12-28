@@ -33,6 +33,9 @@ final class TransferCenter {
     /// Bumped whenever a job changes files on disk, so open folders reload.
     private(set) var revision = 0
 
+    /// Called when files have been moved away from a server, so favorites can follow.
+    @ObservationIgnored var onServerMove: ((TransferJob) -> Void)?
+
     private var queue: [TransferJob] = []
     /// Jobs that lost their connection while the app was off screen or the
     /// device was locked. They carry on by themselves when the app is back.
@@ -124,19 +127,32 @@ final class TransferCenter {
         }
     }
 
-    func download(_ paths: [String], from server: RemoteServer, to folder: URL, destinationRoot: URL, destinationName: String?) {
+    func download(_ paths: [String], from server: RemoteServer, to folder: URL, destinationRoot: URL, destinationName: String?,
+                  isMove: Bool = false) {
         var job = TransferJob(operation: .download, sources: paths, destinationFolder: folder.path,
                               sourceRoot: "/", destinationRoot: destinationRoot.path)
         job.destinationName = destinationName
         job.serverID = server.id
+        if isMove { job.removesSource = true }
         startRemote(job)
     }
 
-    func upload(_ sources: [URL], sourceRoot: URL, to server: RemoteServer, folder: String) {
+    /// Copies or moves between two servers, or two folders on one.
+    func relay(_ paths: [String], from source: RemoteServer, to server: RemoteServer, folder: String, isMove: Bool) {
+        var job = TransferJob(operation: .relay, sources: paths, destinationFolder: folder, sourceRoot: "/", destinationRoot: "/")
+        job.destinationName = source.id == server.id && folder != "/" ? RemotePath.name(folder) : server.title
+        job.serverID = server.id
+        job.sourceServerID = source.id
+        if isMove { job.removesSource = true }
+        startRemote(job)
+    }
+
+    func upload(_ sources: [URL], sourceRoot: URL, to server: RemoteServer, folder: String, isMove: Bool = false) {
         var job = TransferJob(operation: .upload, sources: sources.map(\.path), destinationFolder: folder,
                               sourceRoot: sourceRoot.path, destinationRoot: "/")
         job.destinationName = server.title
         job.serverID = server.id
+        if isMove { job.removesSource = true }
         startRemote(job)
     }
 
@@ -190,8 +206,9 @@ final class TransferCenter {
     /// A folder on this server is open and its connection was lost. A copy that
     /// dropped at the same time has its own alert, so there's no second one.
     func serverDropped(_ server: RemoteServer, reason: String) {
-        guard active?.job.serverID != server.id,
-              !interrupted.contains(where: { $0.serverID == server.id && stopReasons[$0.id] != nil }) else { return }
+        func uses(_ job: TransferJob) -> Bool { job.serverID == server.id || job.sourceServerID == server.id }
+        guard active.map({ uses($0.job) }) != true,
+              !interrupted.contains(where: { uses($0) && stopReasons[$0.id] != nil }) else { return }
         raise(TransferAlert(id: server.id, title: "Connection Dropped", message: "\(server.title) is no longer connected. \(reason)"))
     }
 
@@ -311,6 +328,7 @@ final class TransferCenter {
         if result != nil { passwords[job.id] = nil }
         if let result {
             clearShared(result)
+            if result.isMove, result.remoteSource != nil { onServerMove?(result) }
             lastFinished = result
             if result.failedCount > 0 { raise(.failed(result)) }
             if result.failedCount == 0 {
@@ -404,7 +422,7 @@ final class TransferCenter {
     /// If iOS quits the app instead, the journal resumes it on next launch.
     private func beginBackgroundExecution(for job: TransferJob) {
         guard continued == nil, backgroundTask == .invalid else { return }
-        TransferLog.add("\(job.operation.noun) running. \(TransferLog.system)")
+        TransferLog.add("\(job.noun) running. \(TransferLog.system)")
         if #available(iOS 26.0, *),
            let task = ContinuedTransfer.begin(for: job, onExpire: { [weak self] in
                Task { @MainActor in self?.backgroundTimeEnded() }
@@ -483,7 +501,7 @@ struct Reveal: Equatable {
 
     init(_ job: TransferJob) {
         folder = job.destinationFolder
-        serverID = job.operation == .upload ? job.serverID : nil
+        serverID = job.operation.isToServer ? job.serverID : nil
         let base = folder.hasSuffix("/") ? folder : folder + "/"
         names = Set(job.items.compactMap { item in
             guard item.state != .failed, item.destination.hasPrefix(base) else { return nil }
@@ -538,7 +556,7 @@ struct TransferAlert: Identifiable, Equatable {
         let what = failed.count == 1
             ? "“\((path as NSString).lastPathComponent)” failed: \(reason)"
             : "\(failed.count) items failed. The first was “\((path as NSString).lastPathComponent)”: \(reason)"
-        return TransferAlert(id: job.id, title: "\(job.operation.noun) Failed", message: what)
+        return TransferAlert(id: job.id, title: "\(job.noun) Failed", message: what)
     }
 
     static func question(_ job: TransferJob) -> TransferAlert {

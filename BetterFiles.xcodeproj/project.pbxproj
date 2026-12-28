@@ -13,6 +13,7 @@
 		0BE0692B633B6FA2B30DFFF6 /* PLzmaSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 6D4AA01958CBB7B7B0A8ACA9 /* PLzmaSDK */; };
 		0C8C4EA4831F7AE9F544068D /* TextPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13078940DEDF59686D3FFF88 /* TextPreview.swift */; };
 		0CE0E2838CF462D8F1845AD1 /* ArchiveEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A81F8F7D3A54C79F229F03B /* ArchiveEngine.swift */; };
+		154B31BF84E846D3137846A9 /* RemotePipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B6478FC0740CED985741AA5 /* RemotePipe.swift */; };
 		1739DCAC118C4F0F5D43B7C9 /* OnMyIPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5FCCD746DBF6135ABE21997 /* OnMyIPhoneView.swift */; };
 		1A3A5F8CD3695BDC829BA43C /* NamePrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE0FF08B88452A6CAC3D321E /* NamePrompt.swift */; };
 		20D443109BCF8864FE23273A /* RemoteEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A02182C5E2863ABC533D56A /* RemoteEngine.swift */; };
@@ -88,6 +89,7 @@
 /* Begin PBXFileReference section */
 		011B262F33020D80C184BC04 /* ServerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerViews.swift; sourceTree = "<group>"; };
 		05AA27D4C5AFD35DF2D51840 /* TransferCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferCenter.swift; sourceTree = "<group>"; };
+		0B6478FC0740CED985741AA5 /* RemotePipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePipe.swift; sourceTree = "<group>"; };
 		13078940DEDF59686D3FFF88 /* TextPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextPreview.swift; sourceTree = "<group>"; };
 		14E873EFC53C1EF7BA1A1605 /* RemoteServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteServer.swift; sourceTree = "<group>"; };
 		1A96E33BBECB92641A5B7F7B /* FTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTPClient.swift; sourceTree = "<group>"; };
@@ -192,6 +194,7 @@
 				BBC565CD8230D7DAB28F7F32 /* RecentlyDeleted.swift */,
 				56C212360CA86E7BD05DDA54 /* RemoteClient.swift */,
 				4A02182C5E2863ABC533D56A /* RemoteEngine.swift */,
+				0B6478FC0740CED985741AA5 /* RemotePipe.swift */,
 				6277A3E0BAE8EBA154B7A7BB /* SearchIndex.swift */,
 				E6775BCC51553C98F94D66DF /* SMBClient.swift */,
 				984CB7CEFE3DFE5B2F482282 /* TemporaryDownload.swift */,
@@ -467,6 +470,7 @@
 				5E014D44E0C4489E87F655D2 /* RecentlyDeletedView.swift in Sources */,
 				B63029B4E7A8A5020C9A996B /* RemoteClient.swift in Sources */,
 				20D443109BCF8864FE23273A /* RemoteEngine.swift in Sources */,
+				154B31BF84E846D3137846A9 /* RemotePipe.swift in Sources */,
 				A90D32C591F517EC9617C640 /* RemotePreviewView.swift in Sources */,
 				CCA0725074F6711DAE40456E /* RemoteServer.swift in Sources */,
 				DF7412BC3444EAF2FE77683C /* RemoteShareView.swift in Sources */,
@@ -585,7 +589,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.17.0;
+				MARKETING_VERSION = 0.18.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -672,7 +676,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.17.0;
+				MARKETING_VERSION = 0.18.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

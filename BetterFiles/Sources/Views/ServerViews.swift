@@ -230,7 +230,7 @@ struct RemoteFolderView: View {
     @State private var query = ""
     @State private var editMode = EditMode.inactive
     @State private var selection = Set<URL>()
-    @State private var pendingDownload: PendingDownload?
+    @State private var pendingCopy: PendingCopy?
     @State private var isPickingUploads = false
     @State private var sharing: TemporaryDownload?
     @State private var previewing: FileItem?
@@ -242,9 +242,10 @@ struct RemoteFolderView: View {
     @State private var deleteTargets: [FileItem]?
     @State private var errorMessage: String?
 
-    private struct PendingDownload: Identifiable {
+    private struct PendingCopy: Identifiable {
         let id = UUID()
         let items: [FileItem]
+        var isMove = false
     }
 
     private var shown: [FileItem] {
@@ -273,12 +274,23 @@ struct RemoteFolderView: View {
             .toolbar { toolbar }
             .task(id: transfers.revision) { await load() }
             .task(id: scenePhase) { await watchConnection() }
-            .sheet(item: $pendingDownload) { pending in
-                DestinationPicker(title: "Copy \(countLabel(pending.items.count))", actionTitle: "Copy Here", excluded: [],
+            .sheet(item: $pendingCopy) { pending in
+                let paths = pending.items.map(remotePath)
+                DestinationPicker(title: "\(pending.isMove ? "Move" : "Copy") \(countLabel(paths.count))",
+                                  actionTitle: pending.isMove ? "Move Here" : "Copy Here", excluded: [],
                                   onPick: { folder, root in
-                                      transfers.download(pending.items.map(remotePath), from: route.server, to: folder,
-                                                         destinationRoot: root, destinationName: locations.shownName(of: folder))
+                                      transfers.download(paths, from: route.server, to: folder, destinationRoot: root,
+                                                         destinationName: locations.shownName(of: folder), isMove: pending.isMove)
                                       endSelection()
+                                  },
+                                  onPickServer: { server, folder in
+                                      transfers.relay(paths, from: route.server, to: server, folder: folder, isMove: pending.isMove)
+                                      endSelection()
+                                  },
+                                  isRemoteBlocked: { server, folder in
+                                      server.id == route.server.id
+                                          && (paths.contains { RemotePath.isSame(folder, orInside: $0) }
+                                              || pending.isMove && RemotePath.isSame(folder, as: path ?? "/"))
                                   })
             }
             .sheet(isPresented: $isPickingUploads) {
@@ -293,7 +305,7 @@ struct RemoteFolderView: View {
             }) { item in
                 RemotePreviewView(item: item, path: remotePath(item), server: route.server,
                                   onShare: { afterPreview = { share([item]) } },
-                                  onCopy: { afterPreview = { pendingDownload = PendingDownload(items: [item]) } })
+                                  onCopy: { afterPreview = { pendingCopy = PendingCopy(items: [item]) } })
             }
             .alert("Rename", isPresented: isPresented($renameTarget)) {
                 nameField
@@ -387,8 +399,9 @@ struct RemoteFolderView: View {
                 Button("Preview", systemImage: "eye") { previewing = item }
                 Button("Share…", systemImage: "square.and.arrow.up") { share([item]) }
             }
-            Button("Copy To…", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }
+            Button("Copy To…", systemImage: "doc.on.doc") { pendingCopy = PendingCopy(items: [item]) }
             if !isListOfShares {
+                Button("Move…", systemImage: "folder") { pendingCopy = PendingCopy(items: [item], isMove: true) }
                 Button("Rename", systemImage: "pencil") {
                     nameText = item.name
                     renameTarget = item
@@ -400,7 +413,7 @@ struct RemoteFolderView: View {
             if !isListOfShares {
                 Button("Delete", systemImage: "trash") { deleteTargets = [item] }.tint(.red)
             }
-            Button("Copy", systemImage: "square.and.arrow.down") { pendingDownload = PendingDownload(items: [item]) }.tint(.blue)
+            Button("Copy", systemImage: "doc.on.doc") { pendingCopy = PendingCopy(items: [item]) }.tint(.blue)
         }
     }
 
@@ -414,7 +427,10 @@ struct RemoteFolderView: View {
                 Button("Select All") { selection = Set(shown.map(\.url)) }
             }
             ToolbarItemGroup(placement: .bottomBar) {
-                Button("Copy To…") { pendingDownload = PendingDownload(items: chosen) }
+                Button("Move", systemImage: "folder") { pendingCopy = PendingCopy(items: chosen, isMove: true) }
+                    .disabled(chosen.isEmpty || isListOfShares)
+                Spacer()
+                Button("Copy", systemImage: "doc.on.doc") { pendingCopy = PendingCopy(items: chosen) }
                     .disabled(chosen.isEmpty)
                 Spacer()
                 // Most apps can't receive folders.
@@ -645,6 +661,7 @@ private struct RemoteRow: View {
 struct RemoteDestinationView: View {
     let route: RemoteRoute
     let actionTitle: String
+    let isBlocked: (String) -> Bool
     /// Opens a folder that was just made.
     let onCreate: (RemoteRoute) -> Void
     let onPick: (String) -> Void
@@ -681,7 +698,7 @@ struct RemoteDestinationView: View {
             ToolbarItem(placement: .bottomBar) {
                 Button(actionTitle) { if let path { onPick(path) } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(path == nil || route.server.isListOfShares(path ?? "/"))
+                    .disabled(path == nil || route.server.isListOfShares(path ?? "/") || isBlocked(path ?? "/"))
             }
         }
         .newFolderButton(isEnabled: path != nil && !route.server.isListOfShares(path ?? "/"), taken: folders) { name in

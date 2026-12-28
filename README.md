@@ -62,7 +62,7 @@ until you remove it. Connect to a Mac, PC, NAS or FTP server and use it the same
 
 - Connect over SMB (Mac, Windows, NAS) or FTP, at home or [through Tailscale](#servers)
 - Save as many [servers](#servers) as you like and open one with a tap
-- Upload and download files or whole folders, with speed and time remaining
+- Copy or move files and whole folders to, from and between servers, with speed and time remaining
 - Tap a file to preview it without copying it first: text, photos, PDFs and more
 - Add folders you use often to Favorites, and share files to other apps straight from a server
 - Dropped connections reconnect and continue, in both directions
@@ -128,6 +128,11 @@ can't be recovered.
 The screen stays awake during a transfer, so auto-lock doesn't cut it off. If iOS
 pauses the app after you lock the device or leave, the transfer continues by itself
 when you come back.
+
+Copies between two servers pass through your device without being stored on it. Moves within
+one server are renames, so they're instant where the server allows it. Other moves delete each
+original only after checking that its copy arrived with exactly the same size. If a server
+doesn't give sizes, the original stays.
 
 Servers don't offer checksums, so these copies are checked by size only. FTP isn't
 encrypted (no FTPS or SFTP yet). SMB never sends the password itself (Macs are logged in to with
