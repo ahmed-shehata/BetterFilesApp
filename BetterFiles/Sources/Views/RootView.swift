@@ -16,6 +16,7 @@ enum SidebarItem: Hashable {
     case favorite(UUID)
     case recentlyDeleted
     case activity
+    case settings
 }
 
 /// The one folder picker every screen shares. Two `.fileImporter`s in the
@@ -280,6 +281,10 @@ struct RootView: View {
                     LocationLabel(title: "Activity", subtitle: "Receipts for copies and moves", symbol: "checkmark.seal")
                 }
                 .accessibilityIdentifier("activity")
+                NavigationLink(value: SidebarItem.settings) {
+                    LocationLabel(title: "Settings", subtitle: "How files move between servers", symbol: "gearshape")
+                }
+                .accessibilityIdentifier("settings")
             }
         }
         .navigationTitle("BetterFiles")
@@ -388,6 +393,8 @@ struct RootView: View {
             RecentlyDeletedView()
         case .activity:
             ActivityView()
+        case .settings:
+            SettingsView()
         case nil:
             ContentUnavailableView("Pick a Location", systemImage: "sidebar.left",
                                    description: Text("Choose a location in the sidebar."))

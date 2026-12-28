@@ -865,7 +865,8 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             try sendAndCheck(file, path, from: offset, size: size, index, client)
             try? fm.removeItem(at: staged)
         } else {
-            // It doesn't fit on this device, so pass it straight through.
+            // The user prefers this, or the file doesn't fit on this device.
+            try? fm.removeItem(at: staged)
             let path = try claimName(index, client)
             var offset: Int64 = 0
             if isUnchanged, item.started == true, let there = try remoteSize(path, client), there <= item.size { offset = there }
@@ -881,11 +882,11 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         TransferStore.support.appendingPathComponent("Between Servers", isDirectory: true).appendingPathComponent(item.id.uuidString)
     }
 
-    /// Self-test: act as if this device is full.
-    var neverStages = false
+    /// Checked for every file, so changing the setting applies from the next one.
+    var passesThrough: () -> Bool = { RelayMethod.current == .passThrough }
 
     private func hasRoom(for size: Int64) -> Bool {
-        guard !neverStages, let free = FileService.freeSpace(at: TransferStore.support) else { return false }
+        guard !passesThrough(), let free = FileService.freeSpace(at: TransferStore.support) else { return false }
         // Never fill the device up for this.
         return free > size + 512 * 1024 * 1024
     }

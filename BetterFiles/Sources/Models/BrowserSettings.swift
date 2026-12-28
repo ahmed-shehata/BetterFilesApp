@@ -19,6 +19,33 @@ enum ViewMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// How files get from one server to another.
+enum RelayMethod: String, CaseIterable, Identifiable {
+    /// Download each file to this device, then upload it.
+    case storeFirst
+    /// Upload while downloading, without storing anything.
+    case passThrough
+
+    static let key = "relayMethod"
+    static var current: RelayMethod { UserDefaults.standard.string(forKey: key).flatMap(RelayMethod.init) ?? .storeFirst }
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .storeFirst: "Download, Then Upload"
+        case .passThrough: "Both at Once"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .storeFirst: "Each file is stored on this device until it's uploaded. Usually faster over Wi-Fi."
+        case .passThrough: "Nothing is stored on this device. Can be faster on a wired connection."
+        }
+    }
+}
+
 enum FileSorter {
     static func sorted(_ items: [FileItem], by key: SortKey, ascending: Bool, foldersFirst: Bool) -> [FileItem] {
         items.sorted { a, b in

@@ -130,8 +130,8 @@ pauses the app after you lock the device or leave, the transfer continues by its
 when you come back.
 
 Copies between two servers are downloaded to your device one file at a time, uploaded, and then
-removed from it. A file that doesn't fit is passed straight through instead, which is slower. Moves within
-one server are renames, so they're instant where the server allows it. Other moves delete each
+removed from it. Settings can change that to uploading while downloading, which stores nothing
+on your device. Files that don't fit always go that way. Moves within one server are renames, so they're instant where the server allows it. Other moves delete each
 original only after checking that its copy arrived with exactly the same size. If a server
 doesn't give sizes, the original stays.
 
