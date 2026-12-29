@@ -21,12 +21,11 @@ final class SMBClient: RemoteClient, @unchecked Sendable {
     private var aborted = false
 
     private var lastUsed = Date.distantPast
+    /// How much of the last upload surely arrived, without gaps.
+    private var confirmed: (path: String, size: Int64)?
 
     /// Where the server lists its shared folders. Also used to check the login.
     private static let listShare = "IPC$"
-    /// Requests grow up to this while the network keeps up.
-    private static let maxRequest = 4 * 1024 * 1024
-    private static let minRequest = 64 * 1024
 
     /// `user` can include a domain, as in `OFFICE\me`.
     init(host: String, port: UInt16, user: String, password: String) {
@@ -272,62 +271,48 @@ final class SMBClient: RemoteClient, @unchecked Sendable {
 
     // MARK: - Transfers
 
-    /// Bigger requests are faster but slower to stop and report progress, so
-    /// aim for a few a second.
-    private static func nextRequest(_ size: Int, took: TimeInterval) -> Int {
-        if took < 0.25 { return min(size * 2, maxRequest) }
-        return took > 1.5 ? max(size / 2, minRequest) : size
-    }
-
     func download(_ path: String, from offset: Int64, start: (Int64) throws -> Void,
                   chunk: (UnsafeRawBufferPointer) throws -> Void) throws {
         let (smb, inside) = try open(path)
         try check(bf_smb_open_for_reading(smb, inside), smb)
         defer { bf_smb_close(smb) }
         try start(offset)
-        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: Self.maxRequest, alignment: 16)
-        defer { buffer.deallocate() }
-        var position = UInt64(offset)
-        var request = 4 * Self.minRequest
+        try check(bf_smb_start_reading(smb, UInt64(offset)), smb)
         while true {
-            let began = Date()
-            let count = bf_smb_read(smb, buffer.baseAddress, UInt32(request), position)
+            var data: UnsafeRawPointer?
+            let count = try check(Int32(clamping: bf_smb_read(smb, &data)), smb)
             if count == 0 { break }
-            try check(Int32(clamping: count), smb)
-            try chunk(UnsafeRawBufferPointer(rebasing: buffer[..<Int(count)]))
-            position += UInt64(count)
-            request = Self.nextRequest(request, took: Date().timeIntervalSince(began))
+            try chunk(UnsafeRawBufferPointer(start: data, count: Int(count)))
         }
     }
 
     func upload(_ path: String, from offset: Int64, start: (Int64) throws -> Void,
                 next: (UnsafeMutableRawBufferPointer) throws -> Int, sent: (Int) -> Void) throws {
         let (smb, inside) = try open(path)
-        try check(bf_smb_open_for_writing(smb, inside, offset == 0), smb)
+        // The end of an interrupted upload can have gaps, so send that part again.
+        var begin = max(0, offset - Int64(BF_SMB_WRITE_WINDOW))
+        if let confirmed, confirmed.path == path, confirmed.size <= offset { begin = max(begin, confirmed.size) }
+        confirmed = nil
+        try check(bf_smb_open_for_writing(smb, inside, begin == 0), smb)
         defer { bf_smb_close(smb) }
-        try start(offset)
-        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: Self.maxRequest, alignment: 16)
-        defer { buffer.deallocate() }
-        var position = UInt64(offset)
-        var request = 4 * Self.minRequest
+        try start(begin)
+        confirmed = (path, begin)
+        func arrived(_ count: Int32) {
+            guard count > 0 else { return }
+            confirmed?.size += Int64(count)
+            sent(Int(count))
+        }
+        try check(bf_smb_start_writing(smb, UInt64(begin)), smb)
         while true {
             try checkAborted()
-            let count = try next(UnsafeMutableRawBufferPointer(rebasing: buffer[..<request]))
+            var space: UnsafeMutableRawPointer?
+            var size: UInt32 = 0
+            arrived(try check(Int32(clamping: bf_smb_write_space(smb, &space, &size)), smb))
+            let count = try next(UnsafeMutableRawBufferPointer(start: space, count: Int(size)))
             if count == 0 { break }
-            let began = Date()
-            // One write at a time, so a file that stops half way never has gaps
-            // and can be resumed from its size.
-            var done = 0
-            while done < count {
-                let written = bf_smb_write(smb, buffer.baseAddress! + done, UInt32(count - done), position)
-                try check(Int32(clamping: written), smb)
-                guard written > 0 else { throw RemoteError.connectionLost }
-                done += Int(written)
-                position += UInt64(written)
-                sent(Int(written))
-            }
-            request = Self.nextRequest(request, took: Date().timeIntervalSince(began))
+            try check(bf_smb_write(smb, UInt32(count)), smb)
         }
+        arrived(try check(Int32(clamping: bf_smb_finish_writing(smb)), smb))
         // Not every server can do this, which is fine.
         let flushed = bf_smb_flush(smb)
         if flushed != BF_SMB_REFUSED || bf_smb_status(smb) == 0xC000_007F { try check(flushed, smb) }

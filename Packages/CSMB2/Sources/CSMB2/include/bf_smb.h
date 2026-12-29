@@ -63,10 +63,26 @@ int bf_smb_set_modified(bf_smb *smb, const char *path, double seconds);
 int bf_smb_open_for_reading(bf_smb *smb, const char *path);
 /// Creates the file if needed. `empty` clears what's in it.
 int bf_smb_open_for_writing(bf_smb *smb, const char *path, bool empty);
-/// Returns how much was read, which can be less than asked. 0 is the end.
-int64_t bf_smb_read(bf_smb *smb, void *buffer, uint32_t count, uint64_t offset);
-/// Returns how much was written, which can be less than asked.
-int64_t bf_smb_write(bf_smb *smb, const void *buffer, uint32_t count, uint64_t offset);
+
+// Transfers ask for many pieces at once and hand them over in order. Closing the
+// file ends them.
+int bf_smb_start_reading(bf_smb *smb, uint64_t offset);
+/// Points `data` at the next piece and returns its size. 0 is the end. The piece
+/// is valid until the next call.
+int64_t bf_smb_read(bf_smb *smb, const void **data);
+
+/// Writes can arrive in any order, so if the connection drops there can be gaps
+/// in the last part of the file, at most this long. The end of the file is only
+/// sent after everything before it has arrived, so a file with its full size
+/// is complete.
+#define BF_SMB_WRITE_WINDOW 8388608 // 8 MB
+int bf_smb_start_writing(bf_smb *smb, uint64_t offset);
+/// Gives memory to fill for the next piece. Call bf_smb_write() with how much is
+/// in it. Returns how much has been written since the last time, in order.
+int64_t bf_smb_write_space(bf_smb *smb, void **data, uint32_t *size);
+int bf_smb_write(bf_smb *smb, uint32_t count);
+/// Waits for everything to be written. Returns how much was since the last time.
+int64_t bf_smb_finish_writing(bf_smb *smb);
 /// Asks the server to put everything written so far on its disk.
 int bf_smb_flush(bf_smb *smb);
 int bf_smb_close(bf_smb *smb);
