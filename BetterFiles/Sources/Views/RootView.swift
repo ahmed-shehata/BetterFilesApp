@@ -42,8 +42,6 @@ struct RootView: View {
     @State private var picker = FolderPicker()
     @State private var selection: SidebarItem?
     @State private var path = NavigationPath()
-    /// Set while "Show" picks a location and a folder inside it together.
-    @State private var keepsPath = false
     @State private var renaming: Location?
     @State private var renameText = ""
     @State private var naming: Location?
@@ -58,32 +56,22 @@ struct RootView: View {
             NavigationStack(path: $path) {
                 detailRoot
                     .navigationDestination(for: FolderRoute.self) { route in
-                        FolderView(route: route)
+                        // Without an id, replacing the path keeps the old folder's files on screen.
+                        FolderView(route: route).id(route)
                     }
                     .navigationDestination(for: RemoteRoute.self) { route in
-                        RemoteFolderView(route: route)
+                        RemoteFolderView(route: route).id(route)
                     }
             }
             .id(selection)
         }
         .environment(picker)
         .onChange(of: selection) {
-            if keepsPath { keepsPath = false } else { path = NavigationPath() }
+            path = NavigationPath()
         }
         .onChange(of: transfers.revealing) { _, reveal in
             guard let reveal, let place = place(of: reveal) else { return }
-            if selection == nil {
-                // On iPhone the location has to slide in first, or the folders inside it are dropped.
-                selection = place.item
-                Task {
-                    try? await Task.sleep(for: .milliseconds(700))
-                    if selection == place.item, path.isEmpty { path = place.path }
-                }
-            } else {
-                keepsPath = selection != place.item
-                path = place.path
-                selection = place.item
-            }
+            open(place, for: reveal)
         }
         .onAppear {
             // iPad opens with something in the detail column, like Files.
@@ -162,18 +150,58 @@ struct RootView: View {
 
     // MARK: - Showing a folder
 
-    /// The sidebar item and the folders to open under it, so Back works as usual.
-    private func place(of reveal: Reveal) -> (item: SidebarItem, path: NavigationPath)? {
+    private func open(_ place: Place, for reveal: Reveal) {
+        if selection != nil, transfers.hasOpened(reveal) { return }
+        if selection != nil, sizeClass == .compact {
+            // An iPhone drops the new folders when the location changes while others are
+            // open. Opening the folder on top works, and Back returns to where the user was.
+            path.append(place.folder)
+            return
+        }
+        if selection == place.item {
+            path = place.path
+            return
+        }
+        transfers.openFolder = nil
+        selection = place.item
+        guard !place.path.isEmpty else { return }
+        Task {
+            // The location has to be there first, or the folders inside it are dropped.
+            // How long that takes varies, so check that the folder opened.
+            for wait in [sizeClass == .compact ? 700 : 300, 1000, 1500, 2500] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard selection == place.item, !transfers.hasOpened(reveal),
+                      path.isEmpty || path.count == place.path.count else { return }
+                if !path.isEmpty {
+                    path = NavigationPath()
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                path = place.path
+            }
+        }
+    }
+
+    private struct Place {
+        let item: SidebarItem
+        /// The folders to open under it, so Back works as usual.
+        let path: NavigationPath
+        /// Just the folder itself.
+        let folder: any Hashable
+    }
+
+    private func place(of reveal: Reveal) -> Place? {
         if let id = reveal.serverID {
             guard let server = servers.server(id) else { return nil }
             let start = server.startPath.isEmpty ? servers.homeFolders[id] : server.startPath
             var path = NavigationPath()
+            let name = RemotePath.name(reveal.folder)
+            let folder = RemoteRoute(server: server, path: reveal.folder, title: name == "/" || name.isEmpty ? server.title : name)
             if let start, let steps = Self.steps(from: start, to: reveal.folder) {
                 for step in steps { path.append(RemoteRoute(server: server, path: step, title: RemotePath.name(step))) }
             } else {
-                path.append(RemoteRoute(server: server, path: reveal.folder, title: RemotePath.name(reveal.folder)))
+                path.append(folder)
             }
-            return (.server(id), path)
+            return Place(item: .server(id), path: path, folder: folder)
         }
 
         let folder = URL(fileURLWithPath: reveal.folder).standardizedFileURL.path
@@ -193,8 +221,10 @@ struct RootView: View {
             url.appendPathComponent(RemotePath.name(step), isDirectory: true)
             path.append(FolderRoute(url: url, title: url.lastPathComponent, root: root))
         }
-        if placement == .list, let location = match.root.location { return (.location(location.id), path) }
-        return (.onMyDevice, path)
+        let title = match.steps.isEmpty ? store.shownName(of: root) : url.lastPathComponent
+        let last = FolderRoute(url: url, title: title, root: root)
+        if placement == .list, let location = match.root.location { return Place(item: .location(location.id), path: path, folder: last) }
+        return Place(item: .onMyDevice, path: path, folder: last)
     }
 
     /// Every folder on the way from `start` (left out) to `end`, or nil if `end` isn't inside it.

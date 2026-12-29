@@ -28,6 +28,8 @@ final class TransferCenter {
     private(set) var interrupted: [TransferJob] = []
     /// Set by "Show" until the folder has opened and pointed out the new items.
     private(set) var revealing: Reveal?
+    /// The folder on screen, so "Show" can tell whether it got there.
+    @ObservationIgnored var openFolder: (path: String, serverID: UUID?)?
     /// Files from the share sheet that still need a place.
     private(set) var shared: SharedInbox.Batch?
     /// Bumped whenever a job changes files on disk, so open folders reload.
@@ -248,6 +250,12 @@ final class TransferCenter {
             try? await Task.sleep(for: .seconds(20))
             finishRevealing(reveal)
         }
+    }
+
+    func hasOpened(_ reveal: Reveal) -> Bool {
+        guard let openFolder, openFolder.serverID == reveal.serverID else { return false }
+        if reveal.serverID != nil { return RemotePath.isSame(openFolder.path, as: reveal.folder) }
+        return reveal.isIn(URL(fileURLWithPath: openFolder.path))
     }
 
     func finishRevealing(_ reveal: Reveal) {

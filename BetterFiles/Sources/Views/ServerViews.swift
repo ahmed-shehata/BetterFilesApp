@@ -353,6 +353,8 @@ struct RemoteFolderView: View {
             }
         }
         .modifier(RevealItems(urls: revealed))
+        .onAppear { transfers.openFolder = (path ?? route.path, route.server.id) }
+        .onChange(of: path) { transfers.openFolder = (path ?? route.path, route.server.id) }
         .listStyle(.plain)
         .refreshable { await load() }
         .overlay {

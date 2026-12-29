@@ -99,6 +99,7 @@ struct FolderView: View {
                 // Carries on after coming back from a result.
                 if isSearching { model.search(query, in: route.root, includeHidden: showHidden) }
             }
+            .onAppear { transfers.openFolder = (route.url.path, nil) }
             .onDisappear { model.stop() }
             .quickLookPreview($previewURL, in: previewURLs)
             .fullScreenCover(item: $gallery, onDismiss: refresh) { launch in
