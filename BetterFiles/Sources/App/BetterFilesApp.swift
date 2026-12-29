@@ -22,6 +22,7 @@ struct BetterFilesApp: App {
                 .environment(servers)
                 .environment(transfers)
                 .onAppear {
+                    TransferLog.watchNetwork()
                     transfers.onMove = { [servers, locations] job in
                         servers.filesMoved(job)
                         locations.filesMoved(job)

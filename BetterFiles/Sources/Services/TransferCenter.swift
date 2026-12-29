@@ -389,6 +389,7 @@ final class TransferCenter {
             DispatchQueue.main.sync { UIApplication.shared.applicationState == .background }
         }
         engine.log = { TransferLog.add($0) }
+        engine.logsDetails = { TransferLog.isDetailed }
         engine.isDeviceLocked = {
             DispatchQueue.main.sync { !UIApplication.shared.isProtectedDataAvailable }
         }
@@ -430,7 +431,7 @@ final class TransferCenter {
     /// If iOS quits the app instead, the journal resumes it on next launch.
     private func beginBackgroundExecution(for job: TransferJob) {
         guard continued == nil, backgroundTask == .invalid else { return }
-        TransferLog.add("\(job.noun) running. \(TransferLog.system)")
+        TransferLog.add("\(job.noun) running, \(Date().formatted(.iso8601.year().month().day())). \(TransferLog.system)")
         if #available(iOS 26.0, *),
            let task = ContinuedTransfer.begin(for: job, onExpire: { [weak self] in
                Task { @MainActor in self?.backgroundTimeEnded() }

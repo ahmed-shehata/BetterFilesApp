@@ -2,6 +2,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @AppStorage(RelayMethod.key) private var relayMethod = RelayMethod.storeFirst
+    @AppStorage(TransferLog.detailedKey) private var detailedLogs = false
+    @State private var hasLog = false
+    @Environment(TransferCenter.self) private var transfers
 
     var body: some View {
         Form {
@@ -23,7 +26,31 @@ struct SettingsView: View {
             } footer: {
                 Text("Changes apply from the next file. Files that don't fit on this device always use Both at Once.")
             }
+
+            Section {
+                Toggle("Detailed Logs", isOn: $detailedLogs)
+                    .accessibilityIdentifier("detailedLogs")
+                if hasLog {
+                    ShareLink(item: TransferLog.url) { Label("Send Log…", systemImage: "square.and.arrow.up") }
+                        .accessibilityIdentifier("sendLog")
+                    Button("Delete Log", systemImage: "trash", role: .destructive) {
+                        TransferLog.clear()
+                        hasLog = false
+                    }
+                    .accessibilityIdentifier("deleteLog")
+                }
+            } header: {
+                Text("Logs")
+            } footer: {
+                Text("If transfers are slow or fail, turn this on, try again, then send the log. It has speeds, timings and connection details, but no file names, server names, addresses or passwords. It stays on this device unless you send it.")
+            }
         }
+        .onChange(of: detailedLogs) {
+            TransferLog.add("Detailed logs \(detailedLogs ? "on. \(TransferLog.system)" : "off")")
+            TransferLog.watchNetwork()
+            hasLog = true
+        }
+        .task(id: transfers.revision) { hasLog = TransferLog.exists }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
     }

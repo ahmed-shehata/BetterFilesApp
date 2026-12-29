@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -118,6 +119,20 @@ void bf_smb_disconnect(bf_smb *smb) {
 
 bool bf_smb_is_connected(bf_smb *smb) { return smb->ctx != NULL; }
 uint32_t bf_smb_status(bf_smb *smb) { return smb->status; }
+int bf_smb_socket(bf_smb *smb) { return smb->ctx ? (int)smb->ctx->fd : -1; }
+
+void bf_smb_describe(bf_smb *smb, char *text, size_t size) {
+    struct smb2_context *ctx = smb->ctx;
+    if (!ctx) {
+        strlcpy(text, "SMB, not connected", size);
+        return;
+    }
+    snprintf(text, size, "SMB %x.%02x, reads up to %u KB, writes up to %u KB%s%s%s%s, %d credits, %d of %d requests on the way (%u KB each)",
+             ctx->dialect >> 8, ctx->dialect & 0xff, ctx->max_read_size / 1024, ctx->max_write_size / 1024,
+             ctx->supports_multi_credit ? "" : ", small requests only", ctx->sign ? ", signed" : "",
+             ctx->seal ? ", encrypted" : "", ctx->used_kerberos ? ", Kerberos" : "",
+             ctx->credits, smb->count, smb->allowed, smb->piece / 1024);
+}
 int bf_smb_errno(bf_smb *smb) { return smb->error; }
 const char *bf_smb_message(bf_smb *smb) { return smb->message; }
 const char *bf_smb_kerberos_problem(bf_smb *smb) { return smb->kerberos_problem; }

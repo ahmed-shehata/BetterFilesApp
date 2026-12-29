@@ -57,6 +57,9 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
     var backgroundPatience: TimeInterval = 15 * 60
     /// Notes for the transfer log.
     var log: (String) -> Void = { _ in }
+    /// Whether to also note how fast everything goes, and why. Set by the app.
+    var logsDetails: () -> Bool = { false }
+    private var measure: Measure?
 
     /// Asks about names that are taken. Without it, both are kept.
     var resolveNames: NameResolver?
@@ -135,6 +138,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             next += 1
             guard job.items[index].state == .pending || job.items[index].state == .verified else { continue }
             let item = job.items[index]
+            let began = Date()
             if item.kind != .directory {
                 progress.current = RemotePath.name(item.destination)
                 progress.currentSize = item.size
@@ -186,6 +190,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             }
             try save()
             if item.kind != .directory {
+                if logsDetails() { log("Item \(index + 1) of \(job.items.count) \(job.items[index].state == .done ? "done" : "failed"), \(Self.seconds(since: began)) in all") }
                 progress.filesDone += 1
                 progress.bytesDone += item.size
             }
@@ -288,7 +293,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
     private func connected() throws -> RemoteClient {
         try checkAborted()
         if let client = lock.withLock({ client }) {
-            try client.ensureConnected()
+            try timeConnecting("server", client) { try client.ensureConnected() }
             return client
         }
         guard let fresh = makeClient() else { throw RemoteError.serverRemoved }
@@ -296,14 +301,14 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             if aborted { throw CancellationError() }
             client = fresh
         }
-        try fresh.connect()
+        try timeConnecting("server", fresh) { try fresh.connect() }
         return fresh
     }
 
     private func connectedSource() throws -> RemoteClient {
         try checkAborted()
         if let source = lock.withLock({ source }) {
-            try source.ensureConnected()
+            try timeConnecting("source", source) { try source.ensureConnected() }
             return source
         }
         guard let fresh = makeSource() else { throw RemoteError.serverRemoved }
@@ -311,7 +316,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             if aborted { throw CancellationError() }
             source = fresh
         }
-        try fresh.connect()
+        try timeConnecting("source", fresh) { try fresh.connect() }
         return fresh
     }
 
@@ -908,14 +913,16 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         setStep("Downloading", 0)
         defer { setStep(nil, 0) }
         var position = offset
-        try source.download(job.items[index].source, from: offset) { begin in
-            try file.truncate(atOffset: UInt64(begin))
-            try file.seek(toOffset: UInt64(begin))
-            position = begin
-        } chunk: { bytes in
-            try file.write(contentsOf: bytes)
-            position += Int64(bytes.count)
-            advance(Int64(bytes.count), at: position, of: size)
+        try measuring("Download from the source to this device", source, size - offset) {
+            try source.download(job.items[index].source, from: offset) { begin in
+                try file.truncate(atOffset: UInt64(begin))
+                try file.seek(toOffset: UInt64(begin))
+                position = begin
+            } chunk: { bytes in
+                try storing { try file.write(contentsOf: bytes) }
+                position += Int64(bytes.count)
+                advance(Int64(bytes.count), at: position, of: size)
+            }
         }
         if position < size { throw RemoteError.connectionLost }
         guard position == size else { throw RemoteError.sizeMismatch(expected: size, actual: position) }
@@ -943,7 +950,9 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         let from = job.items[index].source
         var total = offset
         if size == nil || offset < size! || offset == 0 {
-            total = try pass(from, source, to: path, from: offset, size: size, client)
+            total = try measuring("Copy from the source straight to the server", client, (size ?? 0) - offset) {
+                try pass(from, source, to: path, from: offset, size: size, client)
+            }
         }
         if let size, total < size { throw RemoteError.connectionLost }
         var arrived = try remoteSize(path, client)
@@ -1052,13 +1061,15 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         if let expected, have > expected || (have > 0 && item.size > 0 && expected != item.size) { have = 0 }
 
         if expected == nil || have < expected! || have == 0 {
-            try client.download(item.source, from: have) { begin in
-                try file.truncate(atOffset: UInt64(begin))
-                have = begin
-            } chunk: { bytes in
-                try file.write(contentsOf: bytes)
-                have += Int64(bytes.count)
-                advance(Int64(bytes.count), at: have, of: expected)
+            try measuring("Download", client, (expected ?? 0) - have) {
+                try client.download(item.source, from: have) { begin in
+                    try file.truncate(atOffset: UInt64(begin))
+                    have = begin
+                } chunk: { bytes in
+                    try storing { try file.write(contentsOf: bytes) }
+                    have += Int64(bytes.count)
+                    advance(Int64(bytes.count), at: have, of: expected)
+                }
             }
         }
         try file.synchronize()
@@ -1203,22 +1214,94 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
 
     private func stream(_ file: FileHandle, _ path: String, from offset: Int64, size: Int64, _ client: RemoteClient) throws {
         var position = offset
-        try client.upload(path, from: offset) { begin in
-            try file.seek(toOffset: UInt64(begin))
-            position = begin
-        } next: { buffer in
-            let count = read(file.fileDescriptor, buffer.baseAddress!, buffer.count)
-            guard count >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-            return count
-        } sent: { count in
-            position += Int64(count)
-            self.advance(Int64(count), at: position, of: size)
+        try measuring("Upload", client, size - offset) {
+            try client.upload(path, from: offset) { begin in
+                try file.seek(toOffset: UInt64(begin))
+                position = begin
+            } next: { buffer in
+                let count = storing { read(file.fileDescriptor, buffer.baseAddress!, buffer.count) }
+                guard count >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+                return count
+            } sent: { count in
+                position += Int64(count)
+                self.advance(Int64(count), at: position, of: size)
+            }
         }
     }
 
     private func remoteSize(_ path: String, _ client: RemoteClient) throws -> Int64? {
         if let size = try client.size(path) { return size }
         return try client.list(RemotePath.parent(path)).first { $0.name == RemotePath.name(path) }?.size
+    }
+
+    // MARK: - Detailed log
+
+    private struct Measure {
+        let client: RemoteClient
+        let began = Date()
+        var bytes: Int64 = 0
+        var storage: TimeInterval = 0
+        /// When data last moved, and the longest it took since the last note.
+        var lastData = Date()
+        var longestWait: TimeInterval = 0
+        var firstData: TimeInterval?
+        var noted = Date()
+        var notedBytes: Int64 = 0
+    }
+
+    private func measuring<T>(_ what: String, _ client: RemoteClient, _ size: Int64, _ body: () throws -> T) throws -> T {
+        guard logsDetails() else { return try body() }
+        log("\(what): \(max(size, 0) / 1024) KB. \(client.details)")
+        measure = Measure(client: client)
+        var ended = "stopped"
+        defer {
+            if let measure {
+                log("\(what) \(ended): \(measure.bytes / 1024) KB in \(Self.seconds(since: measure.began)), \(Self.speed(measure.bytes, since: measure.began)). "
+                    + "First data after \(Self.seconds(measure.firstData ?? 0)), storage took \(Self.seconds(measure.storage))")
+            }
+            measure = nil
+        }
+        let result = try body()
+        ended = "done"
+        return result
+    }
+
+    /// Reading or writing files on this device, to tell a slow drive from a slow network.
+    private func storing<T>(_ body: () throws -> T) rethrows -> T {
+        guard measure != nil else { return try body() }
+        let began = Date()
+        defer { measure?.storage += Date().timeIntervalSince(began) }
+        return try body()
+    }
+
+    private func noteSpeed(_ count: Int64) {
+        guard var now = measure else { return }
+        let date = Date()
+        now.longestWait = max(now.longestWait, date.timeIntervalSince(now.lastData))
+        now.lastData = date
+        now.bytes += count
+        if now.firstData == nil { now.firstData = date.timeIntervalSince(now.began) }
+        if date.timeIntervalSince(now.noted) >= 2 {
+            log("  \(now.bytes / 1024) KB, \(Self.speed(now.bytes - now.notedBytes, since: now.noted)), longest wait \(Self.seconds(now.longestWait)). \(now.client.details)")
+            now.noted = date
+            now.notedBytes = now.bytes
+            now.longestWait = 0
+        }
+        measure = now
+    }
+
+    private func timeConnecting(_ which: String, _ client: RemoteClient, _ body: () throws -> Void) throws {
+        guard logsDetails() else { return try body() }
+        let began = Date()
+        try body()
+        // Checking a connection that's still open takes no time.
+        if Date().timeIntervalSince(began) > 0.05 { log("Connected to the \(which) in \(Self.seconds(since: began)). \(client.details)") }
+    }
+
+    private static func seconds(_ time: TimeInterval) -> String { String(format: "%.2f s", time) }
+    private static func seconds(since date: Date) -> String { seconds(Date().timeIntervalSince(date)) }
+    private static func speed(_ bytes: Int64, since date: Date) -> String {
+        String(format: "%.0f KB/s", Double(bytes) / 1024 / max(Date().timeIntervalSince(date), 0.001))
     }
 
     // MARK: - Progress
@@ -1231,6 +1314,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
 
     private func advance(_ count: Int64, at position: Int64, of size: Int64?) {
         moved += count
+        noteSpeed(count)
         if let size, size > 0 { progress.currentFraction = step.start + step.share * min(1, Double(position) / Double(size)) }
         report(force: false)
     }

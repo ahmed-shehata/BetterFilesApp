@@ -21,6 +21,8 @@ final class SMBClient: RemoteClient, @unchecked Sendable {
     private var aborted = false
 
     private var lastUsed = Date.distantPast
+    /// The connection used last, for the log.
+    private var current: OpaquePointer?
     /// How much of the last upload surely arrived, without gaps.
     private var confirmed: (path: String, size: Int64)?
 
@@ -124,6 +126,13 @@ final class SMBClient: RemoteClient, @unchecked Sendable {
         return smb
     }
 
+    var details: String {
+        guard let smb = lock.withLock({ connections.values.first { $0 == current } ?? connections.values.first }) else { return "SMB, not connected" }
+        var text = [CChar](repeating: 0, count: 300)
+        bf_smb_describe(smb, &text, text.count)
+        return "\(String(cString: text)). \(SocketDetails.text(bf_smb_socket(smb)))"
+    }
+
     // MARK: - Errors
 
     @discardableResult
@@ -191,7 +200,9 @@ final class SMBClient: RemoteClient, @unchecked Sendable {
         guard let share = parts.first, !needsItem || parts.count > 1 else {
             throw RemoteError.failed("This only works inside one of the server's shared folders.")
         }
-        return (try connection(to: share), parts.dropFirst().joined(separator: "/"))
+        let smb = try connection(to: share)
+        current = smb
+        return (smb, parts.dropFirst().joined(separator: "/"))
     }
 
     private final class Entries { var all: [RemoteEntry] = [] }

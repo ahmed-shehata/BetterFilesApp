@@ -125,6 +125,12 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
         guard isConnected else { throw RemoteError.connectionLost }
     }
 
+    var details: String {
+        let (control, data) = lock.withLock { (self.control, self.data) }
+        guard control >= 0 else { return "FTP, not connected" }
+        return "FTP, offers \(features.sorted().joined(separator: " ")). \(data >= 0 ? "Data" : "Control") connection: \(SocketDetails.text(data >= 0 ? data : control))"
+    }
+
     // MARK: - Files and folders
 
     /// Many servers report a link to a folder as a plain folder in the modern

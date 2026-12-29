@@ -1,13 +1,19 @@
 import Foundation
+import Network
 import UIKit
 
 /// A short record of what happened to transfers while the app was off screen:
 /// when iOS gave or took back background time, and when connections dropped.
-/// Stays on the device unless the user shares it. No file or server names.
+/// Detailed logs, turned on in Settings, add how fast each file went and how the
+/// connection was doing. Stays on the device unless the user shares it. No file
+/// or server names, addresses or passwords.
 enum TransferLog {
     static var url: URL { TransferStore.support.appendingPathComponent("Transfer Log.txt") }
     private static let queue = DispatchQueue(label: "transfer-log", qos: .utility)
-    private static let limit = 128 * 1024
+    private static var limit: Int { (isDetailed ? 512 : 128) * 1024 }
+
+    static let detailedKey = "detailedTransferLogs"
+    static var isDetailed: Bool { UserDefaults.standard.bool(forKey: detailedKey) }
 
     static func add(_ text: String) {
         let date = Date()
@@ -20,6 +26,34 @@ enum TransferLog {
             try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
+
+    static func clear() {
+        queue.sync { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// Notes which network is in use whenever it changes, while detailed logs are on.
+    @MainActor static func watchNetwork() {
+        network?.cancel()
+        network = nil
+        guard isDetailed else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            let kinds = path.availableInterfaces.map { interface in
+                switch interface.type {
+                case .wifi: "Wi-Fi"
+                case .cellular: "cellular"
+                case .wiredEthernet: "wired"
+                case .loopback: "loopback"
+                default: "VPN or other"
+                }
+            }
+            add("Network: \(path.status == .satisfied ? kinds.joined(separator: ", ") : "none")"
+                + (path.isExpensive ? ", expensive" : "") + (path.isConstrained ? ", Low Data Mode" : ""))
+        }
+        monitor.start(queue: queue)
+        network = monitor
+    }
+    @MainActor private static var network: NWPathMonitor?
 
     static var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 

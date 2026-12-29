@@ -8,6 +8,7 @@
 #define BF_SMB_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define BF_SMB_REFUSED -1     // The server said no: see bf_smb_status().
@@ -40,6 +41,10 @@ bool bf_smb_is_connected(bf_smb *smb);
 /// The NT status of the last refusal.
 uint32_t bf_smb_status(bf_smb *smb);
 int bf_smb_errno(bf_smb *smb);
+/// The socket, to look at its statistics, or -1.
+int bf_smb_socket(bf_smb *smb);
+/// What was agreed with the server and how a transfer is doing, for the log.
+void bf_smb_describe(bf_smb *smb, char *text, size_t size);
 /// A technical description of the last failure.
 const char *bf_smb_message(bf_smb *smb);
 /// Why logging in to a Mac with Kerberos failed, or empty if that wasn't tried

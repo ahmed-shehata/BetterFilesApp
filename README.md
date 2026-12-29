@@ -67,6 +67,7 @@ until you remove it. Connect to a Mac, PC, NAS or FTP server and use it the same
 - Tap a file to preview it without copying it first: text, photos, PDFs and more
 - Share files to other apps straight from a server
 - Dropped connections reconnect and continue, in both directions
+- Something slow? Turn on detailed logs in Settings and share them. They have no names or addresses
 
 **Archives**
 

@@ -12,6 +12,9 @@ protocol RemoteClient: AnyObject, Sendable {
     func abort()
     /// Reconnects if the server has dropped an idle connection.
     func ensureConnected() throws
+    /// How the connection is doing, for the log. No names or addresses. Call it
+    /// from the thread that uses the client.
+    var details: String { get }
 
     /// `findLinks` makes sure links are marked, which is needed before going
     /// through a tree: a link could loop, or lead to files elsewhere.
@@ -67,6 +70,44 @@ extension RemoteClient {
 
 /// Stops a download early on purpose.
 private struct Enough: Error {}
+
+/// What the system knows about a connection, to find out why one is slow.
+enum SocketDetails {
+    static func text(_ fd: Int32) -> String {
+        var info = tcp_connection_info()
+        var size = socklen_t(MemoryLayout<tcp_connection_info>.size)
+        guard fd >= 0, getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size) == 0 else { return "No statistics" }
+        return "\(kind(fd)), round trip \(info.tcpi_srtt) ms (now \(info.tcpi_rttcur) ms), segments \(info.tcpi_maxseg) bytes, "
+            + "receive window \(info.tcpi_rcv_wnd / 1024) KB, send window \(info.tcpi_snd_wnd / 1024) KB, congestion window \(info.tcpi_snd_cwnd / 1024) KB, "
+            + "received \(info.tcpi_rxbytes / 1024) KB (\(info.tcpi_rxoutoforderbytes / 1024) KB out of order), "
+            + "sent \(info.tcpi_txbytes / 1024) KB (\(info.tcpi_txretransmitbytes / 1024) KB again)"
+    }
+
+    /// Only the kind of address, never the address.
+    private static func kind(_ fd: Int32) -> String {
+        var address = sockaddr_storage()
+        var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let result = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getpeername(fd, $0, &length) == 0 ? getnameinfo($0, length, &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) : -1
+            }
+        }
+        guard result == 0 else { return "Unknown address" }
+        var text = String(cString: name).lowercased()
+        if text.hasPrefix("::ffff:") { text.removeFirst(7) }
+        if text.hasPrefix("fd7a:115c:a1e0:") { return "Tailscale (IPv6)" }
+        if text.contains(":") { return text.hasPrefix("fe80") || text.hasPrefix("fc") || text.hasPrefix("fd") ? "Local network (IPv6)" : text == "::1" ? "This device" : "Internet (IPv6)" }
+        let parts = text.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return "Unknown address" }
+        switch (parts[0], parts[1]) {
+        case (127, _): return "This device"
+        case (100, 64...127): return "Tailscale"
+        case (10, _), (192, 168), (172, 16...31), (169, 254): return "Local network"
+        default: return "Internet"
+        }
+    }
+}
 
 struct RemoteEntry: Hashable, Sendable {
     var name: String

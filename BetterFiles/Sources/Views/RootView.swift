@@ -329,7 +329,7 @@ struct RootView: View {
                 }
                 .accessibilityIdentifier("activity")
                 NavigationLink(value: SidebarItem.settings) {
-                    LocationLabel(title: "Settings", subtitle: "How files move between servers", symbol: "gearshape")
+                    LocationLabel(title: "Settings", subtitle: "Copying between servers, logs", symbol: "gearshape")
                 }
                 .accessibilityIdentifier("settings")
             }
