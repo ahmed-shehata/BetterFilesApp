@@ -67,6 +67,14 @@ enum StorageKind {
 final class LocationStore {
     private(set) var locations: [Location] = []
     var lastError: String?
+    /// Folders inside the locations, for quick access.
+    var favorites: [FolderFavorite] = [] {
+        didSet {
+            guard favorites != oldValue, let data = try? JSONEncoder().encode(favorites) else { return }
+            UserDefaults.standard.set(data, forKey: Self.favoritesKey)
+        }
+    }
+    private static let favoritesKey = "folderFavorites.v1"
     /// App folders just imported that still need a name from the user.
     /// Saved, so quitting the app doesn't skip naming.
     private(set) var needsName: [UUID] = [] {
@@ -88,6 +96,10 @@ final class LocationStore {
         if let data = UserDefaults.standard.data(forKey: defaultsKey),
            let saved = try? JSONDecoder().decode([Location].self, from: data) {
             locations = saved
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.favoritesKey),
+           let saved = try? JSONDecoder().decode([FolderFavorite].self, from: data) {
+            favorites = saved
         }
         let pending = UserDefaults.standard.stringArray(forKey: "locations.needsName") ?? []
         needsName = pending.compactMap(UUID.init(uuidString:)).filter { id in locations.contains { $0.id == id } }
@@ -215,6 +227,7 @@ final class LocationStore {
         }
         locations.removeAll { $0.id == location.id }
         needsName.removeAll { $0 == location.id }
+        favorites.removeAll { $0.place == .location(location.id) }
         save()
     }
 

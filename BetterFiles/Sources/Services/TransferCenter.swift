@@ -33,8 +33,8 @@ final class TransferCenter {
     /// Bumped whenever a job changes files on disk, so open folders reload.
     private(set) var revision = 0
 
-    /// Called when files have been moved away from a server, so favorites can follow.
-    @ObservationIgnored var onServerMove: ((TransferJob) -> Void)?
+    /// Called when files have been moved, so favorites can follow.
+    @ObservationIgnored var onMove: ((TransferJob) -> Void)?
 
     private var queue: [TransferJob] = []
     /// Jobs that lost their connection while the app was off screen or the
@@ -328,7 +328,7 @@ final class TransferCenter {
         if result != nil { passwords[job.id] = nil }
         if let result {
             clearShared(result)
-            if result.isMove, result.remoteSource != nil { onServerMove?(result) }
+            if result.isMove { onMove?(result) }
             lastFinished = result
             if result.failedCount > 0 { raise(.failed(result)) }
             if result.failedCount == 0 {

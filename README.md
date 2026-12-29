@@ -51,6 +51,7 @@ until you remove it. Connect to a Mac, PC, NAS or FTP server and use it the same
 
 - [Verified copies](#verified-copy-and-move): every file is checked with SHA-256
 - Asks when a name is taken: replace, keep both or skip. Folders can be merged
+- Add folders you use often to Favorites, on your device or a server
 - Make a new folder while choosing where to copy or move, here or on a server
 - Moves within the same storage are instant where iOS allows it
 - [Interrupted transfers resume](#keeps-going-in-the-background) where they left off, with a
@@ -64,7 +65,7 @@ until you remove it. Connect to a Mac, PC, NAS or FTP server and use it the same
 - Save as many [servers](#servers) as you like and open one with a tap
 - Copy or move files and whole folders to, from and between servers, with speed and time remaining
 - Tap a file to preview it without copying it first: text, photos, PDFs and more
-- Add folders you use often to Favorites, and share files to other apps straight from a server
+- Share files to other apps straight from a server
 - Dropped connections reconnect and continue, in both directions
 
 **Archives**

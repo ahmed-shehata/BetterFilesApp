@@ -34,6 +34,7 @@ struct OnMyIPhoneView: View {
                         FileRow(item: folder.item)
                     }
                     .contextMenu {
+                        FavoriteButton(folder: folder.item.url, root: folder.item.url)
                         if let location = folder.location {
                             Button("Remove from BetterFiles", systemImage: "minus.circle", role: .destructive) {
                                 store.remove(location)

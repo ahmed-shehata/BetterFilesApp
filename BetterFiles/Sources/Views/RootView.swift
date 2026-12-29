@@ -13,7 +13,10 @@ enum SidebarItem: Hashable {
     case onMyDevice
     case location(UUID)
     case server(UUID)
+    /// A folder on a server.
     case favorite(UUID)
+    /// A folder in one of the locations.
+    case folderFavorite(UUID)
     case recentlyDeleted
     case activity
     case settings
@@ -235,8 +238,22 @@ struct RootView: View {
                 Text("Pick any folder in iCloud Drive, \(DeviceStorage.name), or a USB drive. BetterFiles keeps access until you remove it. App folders you add appear inside \(DeviceStorage.name).")
             }
 
-            if !servers.favorites.isEmpty {
+            if !store.favorites.isEmpty || !servers.favorites.isEmpty {
                 Section("Favorites") {
+                    ForEach(store.favorites) { favorite in
+                        let place = store.folder(of: favorite)
+                        NavigationLink(value: SidebarItem.folderFavorite(favorite.id)) {
+                            LocationLabel(title: place.map { store.shownName(of: $0.folder) } ?? RemotePath.name(favorite.path),
+                                          subtitle: place.map { subtitle(of: $0.folder, in: $0.root) } ?? "Unavailable", symbol: "star.fill")
+                        }
+                        .contextMenu {
+                            Button("Remove from Favorites", systemImage: "star.slash", role: .destructive) { removeFavorite(favorite) }
+                        }
+                    }
+                    .onDelete { offsets in
+                        offsets.map { store.favorites[$0] }.forEach(removeFavorite)
+                    }
+                    .onMove { store.favorites.move(fromOffsets: $0, toOffset: $1) }
                     ForEach(servers.favorites) { favorite in
                         NavigationLink(value: SidebarItem.favorite(favorite.id)) {
                             LocationLabel(title: favorite.name, subtitle: servers.server(favorite.serverID)?.title ?? "", symbol: "star.fill")
@@ -290,7 +307,7 @@ struct RootView: View {
         .navigationTitle("BetterFiles")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                if !store.listedLocations.isEmpty || !servers.servers.isEmpty { EditButton() }
+                if !store.listedLocations.isEmpty || !servers.servers.isEmpty || !store.favorites.isEmpty { EditButton() }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Add", systemImage: "plus") {
@@ -309,6 +326,16 @@ struct RootView: View {
             Button("Edit", systemImage: "pencil") { serverForm = .edit(server) }
             Button("Remove", systemImage: "minus.circle", role: .destructive) { removeServer(server) }
         }
+    }
+
+    /// Which location a favorite is in.
+    private func subtitle(of folder: URL, in root: URL) -> String {
+        folder.path == root.path ? StorageKind(url: root).label : store.shownName(of: root)
+    }
+
+    private func removeFavorite(_ favorite: FolderFavorite) {
+        if selection == .folderFavorite(favorite.id) { selection = nil }
+        store.removeFavorite(favorite)
     }
 
     private func removeFavorite(_ favorite: RemoteFavorite) {
@@ -386,6 +413,18 @@ struct RootView: View {
                 RemoteFolderView(route: RemoteRoute(server: server, path: favorite.path, title: favorite.name),
                                  onEdit: { serverForm = .edit(server) })
                     .id(server)
+            } else {
+                ContentUnavailableView("No Longer a Favorite", systemImage: "star.slash")
+            }
+        case .folderFavorite(let id):
+            if let favorite = store.favorites.first(where: { $0.id == id }) {
+                if let (folder, root) = store.folder(of: favorite) {
+                    FolderView(route: FolderRoute(url: folder, title: store.shownName(of: folder), root: root))
+                        .id(folder)
+                } else {
+                    ContentUnavailableView("Folder Unavailable", systemImage: "exclamationmark.triangle",
+                                           description: Text("Its location can't be opened right now."))
+                }
             } else {
                 ContentUnavailableView("No Longer a Favorite", systemImage: "star.slash")
             }

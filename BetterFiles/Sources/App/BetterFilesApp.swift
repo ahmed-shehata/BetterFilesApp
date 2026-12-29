@@ -21,7 +21,12 @@ struct BetterFilesApp: App {
                 .environment(locations)
                 .environment(servers)
                 .environment(transfers)
-                .onAppear { transfers.onServerMove = { [servers] in servers.filesMoved($0) } }
+                .onAppear {
+                    transfers.onMove = { [servers, locations] job in
+                        servers.filesMoved(job)
+                        locations.filesMoved(job)
+                    }
+                }
                 #if DEBUG
                 .task { await SelfTest.runIfRequested(appFolder: locations.appFolder) }
                 #endif

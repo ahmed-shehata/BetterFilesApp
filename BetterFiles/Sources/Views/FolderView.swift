@@ -130,7 +130,11 @@ struct FolderView: View {
                 Button("Rename") {
                     if let target = renameTarget?.url {
                         let name = renameText
-                        perform { _ = try FileService.rename(target, to: name) }
+                        let store = store
+                        perform {
+                            let renamed = try FileService.rename(target, to: name)
+                            Task { @MainActor in store.folderMoved(target, to: renamed) }
+                        }
                     }
                 }
             }
@@ -195,7 +199,13 @@ struct FolderView: View {
                 Button("Delete", role: .destructive) {
                     if let targets = deleteTargets {
                         let root = route.root
-                        perform { try targets.forEach { try RecentlyDeleted.trash($0, root: root) } }
+                        let store = store
+                        perform {
+                            for target in targets {
+                                try RecentlyDeleted.trash(target, root: root)
+                                Task { @MainActor in store.foldersDeleted([target]) }
+                            }
+                        }
                         endSelection()
                     }
                 }
@@ -333,6 +343,7 @@ struct FolderView: View {
     @ViewBuilder
     private func appFolderMenu(for item: FileItem) -> some View {
         Button("Get Info", systemImage: "info.circle") { infoItem = item }
+        FavoriteButton(folder: item.url, root: item.url)
         if let location = appFolders.first(where: { $0.item.url == item.url })?.location {
             Button("Rename in BetterFiles", systemImage: "pencil") {
                 renameText = item.name
@@ -349,6 +360,8 @@ struct FolderView: View {
     private func itemMenu(for item: FileItem) -> some View {
         if !item.isDirectory {
             Button("Open", systemImage: "eye") { open(item) }
+        } else if !item.isPackage {
+            FavoriteButton(folder: item.url, root: route.root)
         }
         Button("Get Info", systemImage: "info.circle") { infoItem = item }
         Button("Rename", systemImage: "pencil") {
@@ -473,6 +486,8 @@ struct FolderView: View {
                         withAnimation { editMode = .active }
                     }
                     Divider()
+                    // On My iPhone is always at the top of the list already.
+                    if onAddAppFolders == nil { FavoriteButton(folder: route.url, root: route.root) }
                     Button("Get Info", systemImage: "info.circle") {
                         if var current = FileItem(listingURL: route.url) {
                             current.name = route.title
@@ -540,6 +555,20 @@ struct FolderView: View {
 
     private func countLabel(_ count: Int) -> String {
         count == 1 ? "1 item" : "\(count) items"
+    }
+}
+
+/// Adds a folder to Favorites, or takes it out.
+struct FavoriteButton: View {
+    let folder: URL
+    let root: URL
+    @Environment(LocationStore.self) private var store
+
+    var body: some View {
+        let isFavorite = store.favorite(folder) != nil
+        Button(isFavorite ? "Remove from Favorites" : "Add to Favorites", systemImage: isFavorite ? "star.slash" : "star") {
+            store.toggleFavorite(folder, root: root)
+        }
     }
 }
 

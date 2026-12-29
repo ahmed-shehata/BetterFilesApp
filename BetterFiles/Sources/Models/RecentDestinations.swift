@@ -28,30 +28,13 @@ struct RecentDestination: Codable, Hashable, Identifiable {
     }
 
     static func add(folder: URL, root: URL, store: LocationStore) {
-        let place: Place
-        if root.path == store.appFolder.path {
-            place = .appFolder
-        } else if let location = store.locations.first(where: { store.url(for: $0)?.path == root.path }) {
-            place = .location(location.id)
-        } else {
-            return
-        }
-        let path = folder.path.hasPrefix(root.path) ? String(folder.path.dropFirst(root.path.count)) : ""
+        guard let (place, path) = store.place(of: folder, root: root) else { return }
         add(RecentDestination(place: place, path: path, name: store.shownName(of: folder)))
     }
 
     /// The folder and its root, if it's still there.
     func folder(in store: LocationStore) -> (folder: URL, root: URL)? {
-        let root: URL
-        switch place {
-        case .appFolder: root = store.appFolder
-        case .location(let id):
-            guard let location = store.locations.first(where: { $0.id == id }), let url = store.url(for: location) else { return nil }
-            root = url
-        case .server: return nil
-        }
-        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let folder = trimmed.isEmpty ? root : root.appendingPathComponent(trimmed, isDirectory: true)
+        guard let (folder, root) = store.folder(at: place, path: path) else { return nil }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
         return (folder, root)

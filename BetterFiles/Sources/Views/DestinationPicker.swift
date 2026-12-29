@@ -40,18 +40,8 @@ struct DestinationPicker: View {
                         Label("BetterFiles", systemImage: StorageKind.appFolder.symbol)
                     }
                 }
+                favorites
                 if onPickServer != nil, !servers.servers.isEmpty {
-                    if !servers.favorites.isEmpty {
-                        Section("Favorites") {
-                            ForEach(servers.favorites) { favorite in
-                                if let server = servers.server(favorite.serverID) {
-                                    NavigationLink(value: RemoteRoute(server: server, path: favorite.path, title: favorite.name)) {
-                                        Label("\(favorite.name) on \(server.title)", systemImage: "star.fill")
-                                    }
-                                }
-                            }
-                        }
-                    }
                     Section("Servers") {
                         ForEach(servers.servers) { server in
                             NavigationLink(value: RemoteRoute(server: server, path: server.startPath, title: server.title)) {
@@ -79,6 +69,34 @@ struct DestinationPicker: View {
                     Button("Cancel") {
                         dismiss()
                         onCancel()
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var favorites: some View {
+        // Leaves out what's being moved or copied, and anything inside it.
+        let folders = store.favorites.compactMap { favorite in
+            store.folder(of: favorite).map { (id: favorite.id, folder: $0.folder, root: $0.root) }
+        }.filter { place in
+            !excluded.contains { RootView.steps(from: $0.standardizedFileURL.path, to: place.folder.standardizedFileURL.path) != nil }
+        }
+        let remote = onPickServer == nil ? [] : servers.favorites
+        if !folders.isEmpty || !remote.isEmpty {
+            Section("Favorites") {
+                ForEach(folders, id: \.id) { place in
+                    let name = store.shownName(of: place.folder)
+                    NavigationLink(value: FolderRoute(url: place.folder, title: name, root: place.root)) {
+                        Label(name, systemImage: "star.fill")
+                    }
+                }
+                ForEach(remote) { favorite in
+                    if let server = servers.server(favorite.serverID) {
+                        NavigationLink(value: RemoteRoute(server: server, path: favorite.path, title: favorite.name)) {
+                            Label("\(favorite.name) on \(server.title)", systemImage: "star.fill")
+                        }
                     }
                 }
             }
