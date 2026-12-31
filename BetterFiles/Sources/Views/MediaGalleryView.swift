@@ -49,7 +49,12 @@ struct MediaGalleryView: View {
         .persistentSystemOverlays(chromeVisible ? .automatic : .hidden)
         .onAppear {
             // Let videos play sound even with the ring/silent switch on.
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: BackgroundKeeper.isPlaying ? .mixWithOthers : [])
+            BackgroundKeeper.isGalleryOpen = true
+        }
+        .onDisappear {
+            BackgroundKeeper.isGalleryOpen = false
+            BackgroundKeeper.releaseAudio()
         }
     }
 

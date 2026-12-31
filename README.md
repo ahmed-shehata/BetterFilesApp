@@ -110,7 +110,15 @@ be stopped. A stopped transfer resumes from its journal next time. On earlier
 versions, or when iOS declines the request, the app asks for the usual short
 background time instead.
 
-BetterFiles also has its own Live Activity, on iOS 17 and later. It shows the
+iOS can end that task at any time, and a server drops the connection when the app
+is suspended. So transfers to and from servers play silent audio instead, which
+keeps the app running. It mixes with other audio and only plays during a
+transfer. Turn it off with Keep Running in Background in Settings. If you plan to
+publish a build on the App Store, remove it: Apple doesn't allow background audio
+for this.
+
+When iOS doesn't show one, as with server transfers, BetterFiles shows its own
+Live Activity, on iOS 17 and later. It has the
 speed, time left, amount copied and file count, and can pause or stop the
 transfer. While you use other apps, the Dynamic Island shows progress and speed.
 

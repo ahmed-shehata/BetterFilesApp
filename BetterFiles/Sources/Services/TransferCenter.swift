@@ -49,15 +49,19 @@ final class TransferCenter {
     /// iOS 26+ continued-processing task (system Live Activity). Stored untyped
     /// because the class is only available on iOS 26.
     private var continued: AnyObject?
+    private let keeper = BackgroundKeeper()
     private let activity = TransferActivity()
     /// Paused from the Live Activity, which stays to resume it from.
     private var pausedJob: UUID?
+    /// A question about taken names is on screen, so the job can't go on.
+    private var isAsking = false
 
     init() {
         interrupted = TransferStore.unfinished()
         if let id = activity.adopt() {
             if let job = interrupted.first(where: { $0.id == id }) { showPaused(job) } else { activity.end() }
         }
+        keeper.onChange = { [weak self] in self?.keeperChanged(isRunning: $0) }
         TransferActions.run = { [weak self] action, id in self?.perform(action, id) }
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.activity.appIsLeaving() }
@@ -259,6 +263,7 @@ final class TransferCenter {
         TransferLog.add("Live Activity: \(action)")
         if active?.job.id == id {
             pausedJob = action == .pause ? id : nil
+            if action == .stop { activity.end() }
             cancel()
         } else if action == .pause, let job = interrupted.first(where: { $0.id == id }) {
             showPaused(job)
@@ -309,7 +314,7 @@ final class TransferCenter {
         lastFinished = nil
         pausedJob = nil
         beginBackgroundExecution(for: job)
-        activity.begin(.init(job))
+        showActivity(for: job)
         // Auto-lock would suspend the app and cut the connection.
         UIApplication.shared.isIdleTimerDisabled = true
         let password = passwords[job.id]
@@ -397,7 +402,14 @@ final class TransferCenter {
             endBackgroundExecution(result: result, isPaused: resumeWhenActive.contains(job.id))
         }
         // The next job takes over the Live Activity.
-        if queue.isEmpty { endActivity(job, result) }
+        if queue.isEmpty {
+            endActivity(job, result)
+            // The app may be suspended as soon as the audio stops.
+            Task {
+                await activity.settle()
+                if work == nil { keeper.stop() }
+            }
+        }
         pump()
         if work == nil { UIApplication.shared.isIdleTimerDisabled = false }
         resumeAfterBackground()
@@ -444,8 +456,12 @@ final class TransferCenter {
         Task { @MainActor in
             if UIApplication.shared.applicationState == .background { TransferNotifier.post(.question(job)) }
             center?.active?.progress.problem = "Waiting for your answer"
+            center?.isAsking = true
+            center?.updateActivity()
             box.answer = await NamePrompt.ask(conflicts, job: job)
             center?.active?.progress.problem = nil
+            center?.isAsking = false
+            center?.updateActivity()
             answered.signal()
         }
         answered.wait()
@@ -463,13 +479,24 @@ final class TransferCenter {
 
     // MARK: - Live Activity
 
+    /// Only when iOS isn't showing its own card for the transfer, so there's never two.
+    private func showActivity(for job: TransferJob) {
+        if continued == nil {
+            activity.begin(.init(job, active?.progress ?? .init()))
+        } else {
+            activity.end()
+        }
+    }
+
     private func updateActivity() {
         guard let active else { return }
         var state = TransferActivityAttributes.ContentState(active.job, active.progress)
-        if continued == nil, backgroundTask == .invalid, UIApplication.shared.applicationState == .background {
+        if continued == nil, backgroundTask == .invalid, !keeper.isRunning, UIApplication.shared.applicationState == .background {
             state.phase = .paused
             state.note = "Waiting for you to open BetterFiles"
         }
+        // Its button then opens the app, where the question is.
+        if isAsking { state.phase = .paused }
         activity.update(state)
     }
 
@@ -500,7 +527,9 @@ final class TransferCenter {
 
     // MARK: - Background execution
 
-    /// Prefers iOS 26's continued processing (keeps running, system Live
+    /// Server transfers play silence, unless that's off in Settings, because a
+    /// server drops the connection when the app is suspended. The rest
+    /// prefers iOS 26's continued processing (keeps running, system Live
     /// Activity with progress and cancel). Otherwise asks for the usual short
     /// background time; if that runs out the job stops and can be resumed.
     ///
@@ -508,6 +537,14 @@ final class TransferCenter {
     /// the app is simply suspended mid-job and carries on when reopened.
     /// If iOS quits the app instead, the journal resumes it on next launch.
     private func beginBackgroundExecution(for job: TransferJob) {
+        if keeper.isRunning { return }
+        // Off screen, iOS allows neither new audio nor a new card, so what's running stays.
+        let canSwitch = continued == nil || UIApplication.shared.applicationState != .background
+        if job.operation.isRemote, BackgroundKeeper.isEnabled, canSwitch, keeper.start() {
+            TransferLog.add("\(job.noun) running with silent audio, \(Date().formatted(.iso8601.year().month().day())). \(TransferLog.system)")
+            endSystemTask()
+            return
+        }
         guard continued == nil, backgroundTask == .invalid else { return }
         TransferLog.add("\(job.noun) running, \(Date().formatted(.iso8601.year().month().day())). \(TransferLog.system)")
         if #available(iOS 26.0, *),
@@ -519,9 +556,45 @@ final class TransferCenter {
             return
         }
         Logger.transfers.notice("Started \(job.title, privacy: .public) with short background time")
+        beginShortBackgroundTask()
+    }
+
+    private func beginShortBackgroundTask() {
+        guard backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BetterFiles transfer") { [weak self] in
             // Must end the task right away, or iOS quits the app.
             MainActor.assumeIsolated { self?.backgroundTimeEnded() }
+        }
+    }
+
+    /// A phone call can take over the audio. Short background time covers what it can.
+    private func keeperChanged(isRunning: Bool) {
+        guard work != nil else { return }
+        if !isRunning {
+            beginShortBackgroundTask()
+        } else {
+            endSystemTask()
+        }
+        updateActivity()
+    }
+
+    /// The setting was changed, maybe during a transfer.
+    func keepRunningChanged() {
+        TransferLog.add("Keep running in background \(BackgroundKeeper.isEnabled ? "on" : "off")")
+        guard let job = active?.job, work != nil, job.operation.isRemote else { return }
+        if !BackgroundKeeper.isEnabled { keeper.stop() }
+        beginBackgroundExecution(for: job)
+        showActivity(for: job)
+    }
+
+    /// Not needed while the audio plays. iOS shows its own card for it, which
+    /// would say the transfer had stopped when only the task was ended.
+    private func endSystemTask() {
+        if #available(iOS 26.0, *), let task = continued as? ContinuedTransfer { task.finish(success: true, summary: "Still running") }
+        continued = nil
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
         }
     }
 
@@ -543,9 +616,10 @@ final class TransferCenter {
     }
 
     private func renewBackgroundExecution() {
-        guard let job = active?.job, work != nil, continued == nil, backgroundTask == .invalid else { return }
+        guard let job = active?.job, work != nil, continued == nil, backgroundTask == .invalid, !keeper.isRunning else { return }
         Logger.transfers.notice("Renewing background time for \(job.title, privacy: .public)")
         beginBackgroundExecution(for: job)
+        showActivity(for: job)
     }
 
     private func continueBackgroundExecution(with job: TransferJob) -> Bool {

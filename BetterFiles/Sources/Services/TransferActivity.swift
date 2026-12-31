@@ -113,6 +113,9 @@ final class TransferActivity {
         ActivityContent(state: state, staleDate: state.phase == .running ? .now + Self.staleAfter : nil, relevanceScore: 100)
     }
 
+    /// Waits until everything so far has reached the screen.
+    func settle() async { await last?.value }
+
     private func enqueue(_ change: @escaping @Sendable () async -> Void) {
         let before = last
         last = Task {
