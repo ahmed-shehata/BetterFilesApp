@@ -43,12 +43,12 @@ struct TransferActivityWidget: Widget {
 }
 
 private extension ActivityViewContext<TransferActivityAttributes> {
-    /// Without news from the app for a while, iOS has suspended or ended it.
+    /// Without news for a long time the app may have been ended, but it can also
+    /// still be busy, so this doesn't claim that anything was paused.
     var shown: TransferActivityAttributes.ContentState {
         guard isStale, state.phase == .running else { return state }
         var state = state
-        state.phase = .paused
-        state.note = "Waiting for you to open BetterFiles"
+        state.note = "No news for a while. Tap to check"
         return state
     }
 }

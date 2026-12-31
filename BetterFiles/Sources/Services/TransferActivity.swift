@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import UIKit
 
 /// Our own Live Activity: speed, time left and buttons on the Lock Screen and in
 /// the Dynamic Island. It only shows how a transfer is doing. Running in the
@@ -16,10 +17,12 @@ final class TransferActivity {
     /// Keeps changes in order: each waits for the one before.
     private var last: Task<Void, Never>?
 
-    /// Often enough to feel live, without tiring iOS out.
-    private static let interval: TimeInterval = 1
-    /// Without news for this long, the app must have been suspended.
-    private static let staleAfter: TimeInterval = 45
+    /// Often enough to feel live. Off screen iOS may hold back frequent changes, so there are fewer.
+    private var interval: TimeInterval { UIApplication.shared.applicationState == .background ? 5 : 1 }
+    /// Without news for this long, something may be wrong. Not sooner, because
+    /// iOS can show changes late while the transfer is doing fine.
+    private static let staleAfter: TimeInterval = 10 * 60
+    private var watch: Task<Void, Never>?
 
     /// Takes over what an earlier run of the app left behind. Returns the job
     /// it was about, if it's still on screen.
@@ -28,6 +31,7 @@ final class TransferActivity {
             if activity == nil, old.activityState == .active || old.activityState == .stale {
                 activity = old
                 state = old.content.state
+                watchOver()
             } else {
                 Task { await old.end(nil, dismissalPolicy: .immediate) }
             }
@@ -62,7 +66,7 @@ final class TransferActivity {
         guard let old = state, old != new else { return }
         state = new
         guard activity != nil else { return }
-        let wait = Self.interval - Date().timeIntervalSince(sentAt)
+        let wait = interval - Date().timeIntervalSince(sentAt)
         if old.phase != new.phase || old.note != new.note || wait <= 0 { return send() }
         guard waiting == nil else { return }
         waiting = Task { [weak self] in
@@ -79,6 +83,7 @@ final class TransferActivity {
         state = nil
         guard let ending = activity else { return }
         activity = nil
+        watch?.cancel()
         let content = final.map { ActivityContent(state: $0, staleDate: nil) }
         enqueue { await ending.end(content, dismissalPolicy: linger ? .after(.now + 15 * 60) : .immediate) }
     }
@@ -95,8 +100,21 @@ final class TransferActivity {
         do {
             activity = try Activity.request(attributes: TransferActivityAttributes(), content: content(state))
             sentAt = Date()
+            watchOver()
         } catch {
             TransferLog.add("iOS refused the Live Activity: \((error as NSError).domain) \((error as NSError).code)")
+        }
+    }
+
+    /// Notes when iOS takes the card away or stops showing changes, to explain a card that looks stuck.
+    private func watchOver() {
+        watch?.cancel()
+        guard let activity else { return }
+        watch = Task {
+            for await state in activity.activityStateUpdates where state != .active {
+                guard !Task.isCancelled else { return }
+                TransferLog.add("Live Activity is now \(state)")
+            }
         }
     }
 

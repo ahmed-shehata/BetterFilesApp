@@ -142,7 +142,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             if item.kind != .directory {
                 progress.current = RemotePath.name(item.destination)
                 progress.currentSize = item.size
-                progress.currentFraction = 0
+                progress.currentFraction = fractionHere(item)
                 report(force: true)
             }
             do {
@@ -1037,6 +1037,14 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         if job.operation == .relay { try? FileManager.default.removeItem(at: stagedCopy(of: item)) }
         guard job.operation == .download else { return }
         try? FileManager.default.removeItem(at: partial(for: item))
+    }
+
+    /// How much of a stopped download is already here, so progress doesn't jump
+    /// back until the server answers.
+    private func fractionHere(_ item: TransferItem) -> Double {
+        guard job.operation == .download, item.kind == .file, item.size > 0, !item.destination.isEmpty,
+              let have = try? fm.attributesOfItem(atPath: Self.partial(for: item).path)[.size] as? Int64, have <= item.size else { return 0 }
+        return Double(have) / Double(item.size)
     }
 
     private func download(_ index: Int, _ client: RemoteClient) throws {
