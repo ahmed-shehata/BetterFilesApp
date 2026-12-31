@@ -847,7 +847,9 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         var isUnchanged = false
         if have > 0 || item.started == true, let size = found.size, size == item.size {
             let entry = try source.list(RemotePath.parent(item.source)).first { $0.name == RemotePath.name(item.source) }
-            isUnchanged = entry?.modified?.timeIntervalSinceReferenceDate == item.modifiedTime
+            let date = entry?.modified?.timeIntervalSinceReferenceDate
+            // The date may have been noted before the server's clock was known.
+            isUnchanged = date == item.modifiedTime || date.map { $0 + source.clockOffset } == item.modifiedTime
         }
         if !isUnchanged || have > item.size {
             try? fm.removeItem(at: staged)

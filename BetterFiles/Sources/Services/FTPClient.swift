@@ -23,6 +23,11 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
     private var inbox: [UInt8] = []
     private var features: Set<String> = []
     private var encoding: String.Encoding = .utf8
+    /// Dates should be sent in UTC, but some servers send their local time.
+    private var clock: TimeZone
+    private var hasMeasuredClock = false
+    /// Some of those servers still take dates in UTC. Nil until it's known.
+    private var takesUTC: Bool?
     private(set) var lastUsed = Date.distantPast
     /// Why the system closed the last connection, for the transfer log.
     private(set) var lastErrno: Int32?
@@ -34,6 +39,7 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
         self.port = port
         self.user = user.isEmpty ? "anonymous" : user
         self.password = user.isEmpty && password.isEmpty ? "guest@" : password
+        clock = ServerClock.saved(for: "\(host):\(port)")
     }
 
     deinit { disconnect() }
@@ -128,7 +134,7 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
     var details: String {
         let (control, data) = lock.withLock { (self.control, self.data) }
         guard control >= 0 else { return "FTP, not connected" }
-        return "FTP, offers \(features.sorted().joined(separator: " ")). \(data >= 0 ? "Data" : "Control") connection: \(SocketDetails.text(data >= 0 ? data : control))"
+        return "FTP, offers \(features.sorted().joined(separator: " ")), dates \(Int(clockOffset) / 60) min from UTC. \(data >= 0 ? "Data" : "Control") connection: \(SocketDetails.text(data >= 0 ? data : control))"
     }
 
     // MARK: - Files and folders
@@ -139,9 +145,16 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
     func list(_ path: String, findLinks: Bool) throws -> [RemoteEntry] {
         try expect(command("CWD \(path)"))
         var entries: [RemoteEntry]?
+        // Another connection may have found it out meanwhile.
+        clock = ServerClock.saved(for: "\(host):\(port)")
         if features.contains("MLST") || features.contains("MLSD") {
             do {
-                entries = decode(try collect("MLSD")).compactMap(FTPListing.machineLine)
+                let lines = decode(try collect("MLSD"))
+                entries = lines.compactMap { FTPListing.machineLine($0, clock: clock) }
+                if clock == .gmt, let local = ServerClock.guess(from: (entries ?? []).compactMap(\.modified)) {
+                    use(local)
+                    entries = lines.compactMap { FTPListing.machineLine($0, clock: clock) }
+                }
             } catch RemoteError.refused(let code, _) where code >= 500 {
                 features.subtract(["MLST", "MLSD"])
             }
@@ -200,7 +213,33 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
 
     func setModified(_ path: String, _ date: Date) throws {
         guard canSetDates else { return }
-        _ = try command("MFMT \(FTPListing.stamp(date)) \(path)")
+        _ = try command("MFMT \(FTPListing.stamp(date, clock: takesUTC == true ? .gmt : clock)) \(path)")
+        guard clock != .gmt, takesUTC == nil, let result = try modified(path, clock: clock) else { return }
+        takesUTC = abs(result.timeIntervalSince(date)) > 60
+        if takesUTC == true { _ = try command("MFMT \(FTPListing.stamp(date)) \(path)") }
+    }
+
+    var clockOffset: TimeInterval { TimeInterval(clock.secondsFromGMT()) }
+
+    private func modified(_ path: String, clock: TimeZone) throws -> Date? {
+        guard features.contains("MLST") else { return nil }
+        let reply = try command("MLST \(path)")
+        guard reply.isPositive, let line = reply.text.split(separator: "\n").first(where: { $0.lowercased().contains("modify=") }) else { return nil }
+        return FTPListing.machineLine(line.trimmingCharacters(in: .whitespaces), clock: clock)?.modified
+    }
+
+    /// A file that was just written shows what the server's clock says now.
+    private func measureClock(_ path: String) {
+        guard !hasMeasuredClock, let date = try? modified(path, clock: .gmt), let zone = ServerClock.zone(ahead: date.timeIntervalSinceNow) else { return }
+        hasMeasuredClock = true
+        use(zone)
+    }
+
+    private func use(_ zone: TimeZone) {
+        guard zone != clock else { return }
+        clock = zone
+        takesUTC = nil
+        ServerClock.save(zone, for: "\(host):\(port)")
     }
 
     // MARK: - Transfers
@@ -221,6 +260,7 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
     /// Uploads whatever `next` provides until it returns 0.
     func upload(_ path: String, from offset: Int64, start: (Int64) throws -> Void,
                 next: (UnsafeMutableRawBufferPointer) throws -> Int, sent: (Int) -> Void) throws {
+        let began = Date()
         let begin = try openData(resumingAt: offset)
         do {
             try start(begin)
@@ -257,6 +297,8 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
             throw error
         }
         try finishTransfer()
+        // After a long upload it isn't clear which moment the date is from.
+        if Date().timeIntervalSince(began) < 60 { measureClock(path) }
     }
 
     private func collect(_ command: String) throws -> Data {
@@ -574,7 +616,7 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
 /// Parsing of what servers send back.
 enum FTPListing {
     /// An MLSD line: `type=file;size=12;modify=20261226190000; name`.
-    static func machineLine(_ line: String) -> RemoteEntry? {
+    static func machineLine(_ line: String, clock: TimeZone = .gmt) -> RemoteEntry? {
         guard let space = line.firstIndex(of: " ") else { return nil }
         let name = String(line[line.index(after: space)...])
         guard !name.isEmpty else { return nil }
@@ -587,7 +629,7 @@ enum FTPListing {
         let isLink = type.contains("link")
         return RemoteEntry(name: name, isDirectory: type == "dir", isLink: isLink,
                                size: type == "dir" ? nil : facts["size"].flatMap { Int64($0) },
-                               modified: facts["modify"].flatMap(date(stamp:)))
+                               modified: facts["modify"].flatMap { date(stamp: $0, clock: clock) })
     }
 
     private static let unix = try! NSRegularExpression(pattern:
@@ -634,19 +676,19 @@ enum FTPListing {
         return date > now.addingTimeInterval(86400) ? parse.date(from: "\(month) \(day) \(year - 1) \(last)") : date
     }
 
-    static func date(stamp: String) -> Date? {
-        formatter("yyyyMMddHHmmss", utc: true).date(from: String(stamp.prefix(14)))
+    static func date(stamp: String, clock: TimeZone = .gmt) -> Date? {
+        formatter("yyyyMMddHHmmss", zone: clock).date(from: String(stamp.prefix(14)))
     }
 
-    static func stamp(_ date: Date) -> String {
-        formatter("yyyyMMddHHmmss", utc: true).string(from: date)
+    static func stamp(_ date: Date, clock: TimeZone = .gmt) -> String {
+        formatter("yyyyMMddHHmmss", zone: clock).string(from: date)
     }
 
-    private static func formatter(_ format: String, utc: Bool = false) -> DateFormatter {
+    private static func formatter(_ format: String, zone: TimeZone? = nil) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        if utc { formatter.timeZone = TimeZone(identifier: "UTC") }
+        if let zone { formatter.timeZone = zone }
         formatter.dateFormat = format
         return formatter
     }
@@ -664,5 +706,37 @@ enum FTPListing {
     static func extendedPort(_ text: String) -> UInt16? {
         guard let match = text.range(of: #"\|\|\|\d+\|"#, options: .regularExpression) else { return nil }
         return UInt16(text[match].trimmingCharacters(in: CharacterSet(charactersIn: "|")))
+    }
+}
+
+/// Finds out in which time zone a server sends its dates, and remembers it.
+enum ServerClock {
+    private static let key = "serverClocks"
+
+    static func saved(for server: String) -> TimeZone {
+        let all = UserDefaults.standard.dictionary(forKey: key) as? [String: String]
+        return all?[server].flatMap { TimeZone(identifier: $0) } ?? .gmt
+    }
+
+    static func save(_ zone: TimeZone, for server: String) {
+        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        all[server] = zone == .gmt ? nil : zone.identifier
+        UserDefaults.standard.set(all, forKey: key)
+    }
+
+    /// Files can't be from the future. If some are, but by no more than this
+    /// device is ahead of UTC, the server most likely sends local time.
+    static func guess(from dates: [Date], now: Date = Date(), local: TimeZone = .current) -> TimeZone? {
+        let most = TimeInterval(local.secondsFromGMT(for: now)) + 120
+        return dates.contains { (120..<max(120, most)).contains($0.timeIntervalSince(now)) } ? local : nil
+    }
+
+    /// Nil if it's no whole time zone, so the clock is just wrong.
+    static func zone(ahead: TimeInterval, local: TimeZone = .current) -> TimeZone? {
+        let offset = (ahead / 900).rounded() * 900
+        guard abs(ahead - offset) <= 120, abs(offset) <= 14 * 3600 else { return nil }
+        if offset == 0 { return .gmt }
+        // The device's own zone also knows about summer time.
+        return Int(offset) == local.secondsFromGMT() ? local : TimeZone(secondsFromGMT: Int(offset))
     }
 }

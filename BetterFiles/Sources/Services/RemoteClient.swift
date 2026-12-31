@@ -29,6 +29,8 @@ protocol RemoteClient: AnyObject, Sendable {
     /// False if these are in different places that can't be moved between by renaming.
     func canRename(_ path: String, to newPath: String) -> Bool
     func setModified(_ path: String, _ date: Date) throws
+    /// How far the server's dates are from UTC. They're already corrected for it.
+    var clockOffset: TimeInterval { get }
 
     /// Downloads from `offset` to the end, handing over each chunk as it arrives.
     /// Calls `start` with the offset it really started from (0 if the server can't resume).
@@ -42,6 +44,7 @@ protocol RemoteClient: AnyObject, Sendable {
 extension RemoteClient {
     func list(_ path: String) throws -> [RemoteEntry] { try list(path, findLinks: false) }
     func canRename(_ path: String, to newPath: String) -> Bool { true }
+    var clockOffset: TimeInterval { 0 }
 
     /// Deletes a file, or a folder with everything in it. Links are removed, not followed.
     func deleteTree(_ path: String, entry: RemoteEntry, depth: Int = 0) throws {

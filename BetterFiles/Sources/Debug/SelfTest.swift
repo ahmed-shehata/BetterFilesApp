@@ -917,6 +917,14 @@ enum SelfTest {
             guard let entry = FTPListing.machineLine("type=dir;modify=\(stamp); x") else { throw CocoaError(.featureUnsupported) }
             try expect(entry.modified != nil && FileItem(remote: entry, in: "/").modified == nil, "missing date shown")
         }
+        let cairo = TimeZone(identifier: "Africa/Cairo")!, now = Date(timeIntervalSince1970: 1_798_760_040)   // 31 Dec 2026, 23:34 UTC
+        let changed = FTPListing.date(stamp: "20270101013300")!
+        try expect(ServerClock.guess(from: [changed], now: now, local: cairo) == cairo, "local time not noticed")
+        try expect(ServerClock.guess(from: [changed], now: now, local: .gmt) == nil, "local time guessed without reason")
+        try expect(ServerClock.guess(from: [now, now + 86400], now: now, local: cairo) == nil, "wrong date taken for local time")
+        try expect(FTPListing.date(stamp: "20270101013300", clock: cairo) == now - 60, "local time read wrong")
+        try expect(ServerClock.zone(ahead: 3) == .gmt && ServerClock.zone(ahead: 1500) == nil, "clock")
+        try expect(ServerClock.zone(ahead: -18001)?.secondsFromGMT() == -18000, "clock behind")
         if let machine { try expect(FileItem(remote: machine, in: "/").modified == machine.modified, "date lost") }
         try expect(FTPListing.passivePort("Entering Passive Mode (10,0,0,2,200,13)") == 51213, "passive port")
         let address = RemoteServer.parse("ftp://me:s%40c@10.0.0.2:2121/g")
