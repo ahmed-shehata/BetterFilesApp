@@ -40,9 +40,12 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>location</string>
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Using location keeps server transfers running when you leave the app. Your location is never saved or sent.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>BetterFiles connects to the servers you add on your network.</string>
 	<key>LSRequiresIPhoneOS</key>

@@ -113,9 +113,14 @@ background time instead.
 iOS can end that task at any time, and a server drops the connection when the app
 is suspended. So transfers to and from servers play silent audio instead, which
 keeps the app running. It mixes with other audio and only plays during a
-transfer. Turn it off with Keep Running in Background in Settings. If you plan to
-publish a build on the App Store, remove it: Apple doesn't allow background audio
-for this.
+transfer. iOS ignores Live Activity changes from an app that plays audio, so
+until you open the app again, the Live Activity counts down by itself.
+
+Keep Running in Background in Settings has another way: location. The Live
+Activity then stays up to date, and iOS shows that location is in use. The app
+throws the positions away. It can also be turned off. If you plan to publish a
+build on the App Store, remove both: Apple doesn't allow background audio or
+location for this.
 
 When iOS doesn't show one, as with server transfers, BetterFiles shows its own
 Live Activity, on iOS 17 and later. It has the

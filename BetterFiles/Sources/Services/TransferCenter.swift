@@ -497,7 +497,7 @@ final class TransferCenter {
         }
         // Its button then opens the app, where the question is.
         if isAsking { state.phase = .paused }
-        if keeper.isRunning, isLeaving, state.phase == .running { state.estimate(from: active.progress) }
+        if keeper.holdsBackLiveActivity, isLeaving, state.phase == .running { state.estimate(from: active.progress) }
         activity.update(state)
     }
 
@@ -508,7 +508,7 @@ final class TransferCenter {
             keeper.stop()
             return
         }
-        // iOS ignores the result while the audio plays, so that stops first.
+        // iOS ignores the result while silent audio plays, so that stops first.
         // A little background time covers the rest.
         var time = UIBackgroundTaskIdentifier.invalid
         func finishTime() {
@@ -517,13 +517,15 @@ final class TransferCenter {
             time = .invalid
         }
         time = UIApplication.shared.beginBackgroundTask(withName: "Show result") { MainActor.assumeIsolated { finishTime() } }
-        keeper.stop()
+        let waits = keeper.holdsBackLiveActivity
+        if waits { keeper.stop() }
         Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            if waits { try? await Task.sleep(for: .seconds(1.5)) }
             // Unless something else started meanwhile.
             if work == nil { endActivity(job, result) }
             await activity.settle()
             try? await Task.sleep(for: .seconds(1))
+            if work == nil { keeper.stop() }
             finishTime()
         }
     }
@@ -556,7 +558,7 @@ final class TransferCenter {
 
     // MARK: - Background execution
 
-    /// Server transfers play silence, unless that's off in Settings, because a
+    /// Server transfers use silent audio or location, unless that's off in Settings, because a
     /// server drops the connection when the app is suspended. The rest
     /// prefers iOS 26's continued processing (keeps running, system Live
     /// Activity with progress and cancel). Otherwise asks for the usual short
@@ -569,8 +571,8 @@ final class TransferCenter {
         if keeper.isRunning { return }
         // Off screen, iOS allows neither new audio nor a new card, so what's running stays.
         let canSwitch = continued == nil || UIApplication.shared.applicationState != .background
-        if job.operation.isRemote, BackgroundKeeper.isEnabled, canSwitch, keeper.start() {
-            TransferLog.add("\(job.noun) running with silent audio, \(Date().formatted(.iso8601.year().month().day())). \(TransferLog.system)")
+        if job.operation.isRemote, canSwitch, keeper.start() {
+            TransferLog.add("\(job.noun) running with \(keeper.method?.rawValue ?? ""), \(Date().formatted(.iso8601.year().month().day())). \(TransferLog.system)")
             endSystemTask()
             return
         }
@@ -596,7 +598,7 @@ final class TransferCenter {
         }
     }
 
-    /// A phone call can take over the audio. Short background time covers what it can.
+    /// A phone call can take over the audio, and location can be turned off. Short background time covers what it can.
     private func keeperChanged(isRunning: Bool) {
         guard work != nil else { return }
         if !isRunning {
@@ -609,14 +611,14 @@ final class TransferCenter {
 
     /// The setting was changed, maybe during a transfer.
     func keepRunningChanged() {
-        TransferLog.add("Keep running in background \(BackgroundKeeper.isEnabled ? "on" : "off")")
+        TransferLog.add("Keep running in background: \(KeepRunningMethod.current)")
         guard let job = active?.job, work != nil, job.operation.isRemote else { return }
-        if !BackgroundKeeper.isEnabled { keeper.stop() }
+        keeper.stop()
         beginBackgroundExecution(for: job)
         showActivity(for: job)
     }
 
-    /// Not needed while the audio plays. iOS shows its own card for it, which
+    /// Not needed while the keeper runs. iOS shows its own card for it, which
     /// would say the transfer had stopped when only the task was ended.
     private func endSystemTask() {
         if #available(iOS 26.0, *), let task = continued as? ContinuedTransfer { task.finish(success: true, summary: "Still running") }

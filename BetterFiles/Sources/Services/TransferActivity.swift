@@ -125,7 +125,7 @@ final class TransferActivity {
         sentAt = Date()
         #if targetEnvironment(simulator)
         // A device ignores this, so the Simulator should too.
-        if BackgroundKeeper.isPlaying, UIApplication.shared.applicationState == .background { return }
+        if SilentAudio.isPlaying, UIApplication.shared.applicationState == .background { return }
         #endif
         let content = content(state)
         enqueue { await activity.update(content) }
