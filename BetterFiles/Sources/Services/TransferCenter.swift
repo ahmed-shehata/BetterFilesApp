@@ -647,6 +647,7 @@ final class TransferCenter {
     }
 
     private func renewBackgroundExecution() {
+        if keeper.canSwitchToLocation { return keepRunningChanged() }
         guard let job = active?.job, work != nil, continued == nil, backgroundTask == .invalid, !keeper.isRunning else { return }
         Logger.transfers.notice("Renewing background time for \(job.title, privacy: .public)")
         beginBackgroundExecution(for: job)

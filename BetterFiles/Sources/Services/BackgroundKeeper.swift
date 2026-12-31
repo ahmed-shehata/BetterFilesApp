@@ -53,6 +53,11 @@ final class BackgroundKeeper {
     /// iOS ignores changes to a Live Activity while the app plays audio off screen.
     var holdsBackLiveActivity: Bool { audio.isRunning }
 
+    /// Audio filled in for location, which has been allowed since.
+    var canSwitchToLocation: Bool {
+        audio.isRunning && KeepRunningMethod.current == .location && location.permission == .allowed
+    }
+
     /// False if it's off or iOS refuses.
     func start() -> Bool {
         if isRunning { return true }

@@ -18,15 +18,27 @@ struct TransferActivityWidget: Widget {
                     Percent(state: state)
                 }
                 Details(state: state)
+                Buttons(state: state)
             }
             .padding(14)
         } dynamicIsland: { context in
             let state = context.shown
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { AppIcon().frame(maxHeight: .infinity).padding(.leading, 6) }
-                DynamicIslandExpandedRegion(.trailing) { Percent(state: state).frame(maxHeight: .infinity).padding(.trailing, 4) }
-                DynamicIslandExpandedRegion(.center) { Names(state: state) }
-                DynamicIslandExpandedRegion(.bottom) { Details(state: state).padding(.horizontal, 4) }
+                // iOS cuts off everything past 160 points, and the camera takes the
+                // middle of the top. So the buttons go beside it, not in a row below.
+                DynamicIslandExpandedRegion(.leading) { AppIcon(size: 32).padding(.leading, 6) }
+                DynamicIslandExpandedRegion(.trailing) { Buttons(state: state, isCompact: true).padding(.trailing, 4) }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(spacing: 5) {
+                        HStack(spacing: 12) {
+                            Names(state: state)
+                            Percent(state: state)
+                        }
+                        Details(state: state)
+                    }
+                    .padding(.horizontal, 6)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
+                }
             } compactLeading: {
                 Ring(state: state)
             } compactTrailing: {
@@ -60,11 +72,13 @@ private extension ActivityViewContext<TransferActivityAttributes> {
 }
 
 private struct AppIcon: View {
+    var size: CGFloat = 38
+
     var body: some View {
         Image("Icon")
             .resizable()
-            .frame(width: 38, height: 38)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -123,9 +137,9 @@ private struct Details: View {
         if state.phase == .running || state.phase == .paused {
             VStack(spacing: 5) {
                 if let clock = state.clock {
-                    ProgressView(timerInterval: clock, countsDown: false, label: {}, currentValueLabel: {}).tint(.blue)
+                    ProgressView(timerInterval: clock, countsDown: false, label: {}, currentValueLabel: {}).tint(.blue).frame(height: 4)
                 } else {
-                    ProgressView(value: state.fraction).tint(state.phase == .running ? .blue : .orange)
+                    ProgressView(value: state.fraction).tint(state.phase == .running ? .blue : .orange).frame(height: 4)
                 }
                 HStack {
                     if let note = state.note {
@@ -146,17 +160,42 @@ private struct Details: View {
                 }
                 .font(.subheadline.monospacedDigit())
                 .lineLimit(1)
-                HStack(spacing: 10) {
-                    if state.phase == .running {
-                        Button(intent: PauseTransferIntent(state.job)) { ButtonLabel("Pause", .primary) }
-                    } else {
-                        // Opens the app: iOS only lets a transfer start from there.
-                        Link(destination: state.resumeURL) { ButtonLabel("Resume", .primary) }
-                    }
-                    Button(intent: StopTransferIntent(state.job)) { ButtonLabel("Stop", .red) }
-                }
-                .buttonStyle(.plain)
             }
+        }
+    }
+}
+
+private struct Buttons: View {
+    let state: TransferActivityAttributes.ContentState
+    /// Small ones with only a symbol.
+    var isCompact = false
+
+    var body: some View {
+        if state.phase == .running || state.phase == .paused {
+            HStack(spacing: 10) {
+                if state.phase == .running {
+                    Button(intent: PauseTransferIntent(state.job)) { label("Pause", "pause.fill", .primary) }
+                } else {
+                    // Opens the app: iOS only lets a transfer start from there.
+                    Link(destination: state.resumeURL) { label("Resume", "play.fill", .primary) }
+                }
+                Button(intent: StopTransferIntent(state.job)) { label("Stop", "xmark", .red) }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder private func label(_ text: String, _ symbol: String, _ color: Color) -> some View {
+        if isCompact {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(color)
+                .frame(width: 44, height: 32)
+                .background(.fill.secondary, in: Capsule())
+                .contentShape(Capsule())
+                .accessibilityLabel(text)
+        } else {
+            ButtonLabel(text, color)
         }
     }
 }
