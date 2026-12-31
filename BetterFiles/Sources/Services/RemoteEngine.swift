@@ -879,7 +879,9 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             try save()
             try passAndCheck(index, source, to: path, from: offset, size: found.size, client)
         }
-        if let time = item.modifiedTime { try? client.setModified(job.items[index].isReplacing ? Self.replacementPath(for: item) : job.items[index].destination, Date(timeIntervalSinceReferenceDate: time)) }
+        if let date = item.modifiedTime.flatMap({ Date(timeIntervalSinceReferenceDate: $0).ifKnown }) {
+            try? client.setModified(job.items[index].isReplacing ? Self.replacementPath(for: item) : job.items[index].destination, date)
+        }
     }
 
     /// Where a file waits on this device between two servers.
@@ -1090,8 +1092,8 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
             setSize(have, index)
             job.items[index].note = "The server didn't give a size, so this copy couldn't be checked."
         }
-        if let time = item.modifiedTime {
-            try? fm.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: time)], ofItemAtPath: partial.path)
+        if let date = item.modifiedTime.flatMap({ Date(timeIntervalSinceReferenceDate: $0).ifKnown }) {
+            try? fm.setAttributes([.modificationDate: date], ofItemAtPath: partial.path)
         }
         if item.isReplacing {
             let existed = fm.fileExists(atPath: target.path)
@@ -1153,7 +1155,7 @@ final class RemoteEngine: JobRunner, @unchecked Sendable {
         try save()
 
         try sendAndCheck(file, path, from: offset, size: size, index, client)
-        if let modified { try? client.setModified(path, modified) }
+        if let date = modified?.ifKnown { try? client.setModified(path, date) }
     }
 
     /// Where to upload this file. Something else may have taken its name since the job was planned.

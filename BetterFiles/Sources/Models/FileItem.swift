@@ -100,7 +100,7 @@ extension FileItem {
         name = entry.name
         isDirectory = entry.isDirectory
         size = entry.size
-        modified = entry.modified
+        modified = entry.modified?.ifKnown
         created = nil
         contentType = entry.isDirectory ? .folder : UTType(filenameExtension: (entry.name as NSString).pathExtension)
         isHidden = entry.name.hasPrefix(".")
@@ -155,8 +155,8 @@ extension FileItem {
         self.name = name
         self.isDirectory = isDirectory
         self.size = isPlaceholder ? FileService.placeholderSize(url) : basics.size
-        self.modified = basics.modified
-        self.created = basics.created
+        self.modified = basics.modified?.ifKnown
+        self.created = basics.created?.ifKnown
         self.detailsProblem = basics.problem
         self.contentType = isPlaceholder
             ? UTType(filenameExtension: realURL.pathExtension)

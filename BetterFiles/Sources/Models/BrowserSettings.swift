@@ -83,15 +83,25 @@ enum Format {
     }
 
     static func date(_ date: Date?) -> String {
-        guard let date else { return "—" }
+        guard let date = date?.ifKnown else { return "—" }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 
     static func relative(_ date: Date?) -> String {
-        guard let date else { return "" }
+        guard let date = date?.ifKnown else { return "" }
         if Calendar.current.isDateInToday(date) {
             return date.formatted(date: .omitted, time: .shortened)
         }
         return date.formatted(date: .numeric, time: .omitted)
+    }
+}
+
+extension Date {
+    /// Nil for the first days of 1970 and 1980. That's what servers and drives
+    /// give when they have no date, because their clocks count from there.
+    var ifKnown: Date? {
+        let day: TimeInterval = 86400
+        let seconds = timeIntervalSince1970
+        return abs(seconds) <= day || abs(seconds - 3652 * day) <= day ? nil : self
     }
 }

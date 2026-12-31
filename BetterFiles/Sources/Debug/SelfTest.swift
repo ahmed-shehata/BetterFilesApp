@@ -913,6 +913,11 @@ enum SelfTest {
         try expect(windows?.isDirectory == true && windows?.name == "My Dir", "windows folder")
         let machine = FTPListing.machineLine("type=file;size=12;modify=20261226190000; x y")
         try expect(machine?.name == "x y" && machine?.size == 12 && machine?.modified != nil, "machine listing")
+        for stamp in ["19700101000000", "19800101000000"] {
+            guard let entry = FTPListing.machineLine("type=dir;modify=\(stamp); x") else { throw CocoaError(.featureUnsupported) }
+            try expect(entry.modified != nil && FileItem(remote: entry, in: "/").modified == nil, "missing date shown")
+        }
+        if let machine { try expect(FileItem(remote: machine, in: "/").modified == machine.modified, "date lost") }
         try expect(FTPListing.passivePort("Entering Passive Mode (10,0,0,2,200,13)") == 51213, "passive port")
         let address = RemoteServer.parse("ftp://me:s%40c@10.0.0.2:2121/g")
         try expect(address?.host == "10.0.0.2" && address?.port == 2121 && address?.password == "s@c", "address")
