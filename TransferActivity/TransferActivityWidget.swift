@@ -30,10 +30,16 @@ struct TransferActivityWidget: Widget {
             } compactLeading: {
                 Ring(state: state)
             } compactTrailing: {
-                Text(state.phase == .running && state.speed.hasSuffix("/s") ? state.speed : state.percent)
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                Group {
+                    if let clock = state.clock {
+                        Countdown(clock: clock).frame(maxWidth: 52)
+                    } else {
+                        Text(state.phase == .running && state.speed.hasSuffix("/s") ? state.speed : state.percent)
+                    }
+                }
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             } minimal: {
                 Ring(state: state)
             }
@@ -48,7 +54,7 @@ private extension ActivityViewContext<TransferActivityAttributes> {
     var shown: TransferActivityAttributes.ContentState {
         guard isStale, state.phase == .running else { return state }
         var state = state
-        state.note = "No news for a while. Tap to check"
+        state.note = state.clock == nil ? "No news for a while. Tap to check" : "Taking longer than expected. Tap to check"
         return state
     }
 }
@@ -63,13 +69,25 @@ private struct AppIcon: View {
     }
 }
 
+/// Time left by the clock, without the app.
+private struct Countdown: View {
+    let clock: ClosedRange<Date>
+
+    var body: some View {
+        Text(timerInterval: clock, countsDown: true)
+            .multilineTextAlignment(.trailing)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+    }
+}
+
 private struct Names: View {
     let state: TransferActivityAttributes.ContentState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(state.name).font(.headline).truncationMode(.middle)
-            Text(state.detail).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            Text(state.isLive || state.phase != .running ? state.detail : state.total).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,10 +102,16 @@ private struct Percent: View {
         case .done: Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(.green)
         case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(.orange)
         case .running, .paused:
-            Text(state.percent)
-                .font(.title2.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-                .fixedSize()
+            if let clock = state.clock {
+                Countdown(clock: clock)
+                    .font(.title2.weight(.semibold).monospacedDigit())
+                    .frame(width: clock.upperBound.timeIntervalSinceNow >= 3600 ? 92 : 66)
+            } else if state.isLive || state.phase == .paused {
+                Text(state.percent)
+                    .font(.title2.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
     }
 }
@@ -98,10 +122,21 @@ private struct Details: View {
     var body: some View {
         if state.phase == .running || state.phase == .paused {
             VStack(spacing: 5) {
-                ProgressView(value: state.fraction).tint(state.phase == .running ? .blue : .orange)
+                if let clock = state.clock {
+                    ProgressView(timerInterval: clock, countsDown: false, label: {}, currentValueLabel: {}).tint(.blue)
+                } else {
+                    ProgressView(value: state.fraction).tint(state.phase == .running ? .blue : .orange)
+                }
                 HStack {
                     if let note = state.note {
                         Text(note).foregroundStyle(.orange)
+                        Spacer(minLength: 0)
+                    } else if state.clock != nil {
+                        Text("About \(state.speed)").fontWeight(.semibold)
+                        Spacer()
+                        Text("Estimated").foregroundStyle(.secondary)
+                    } else if !state.isLive {
+                        Text("Running in the background")
                         Spacer(minLength: 0)
                     } else {
                         Text(state.speed).fontWeight(.semibold)
@@ -154,10 +189,16 @@ private struct Ring: View {
             case .done: Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.green)
             case .failed: Image(systemName: "exclamationmark").font(.caption.bold()).foregroundStyle(.orange)
             case .running, .paused:
-                Circle().stroke(.white.opacity(0.25), lineWidth: 3)
-                Circle().trim(from: 0, to: max(0.02, state.fraction))
-                    .stroke(state.phase == .running ? .blue : .orange, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                if let clock = state.clock {
+                    ProgressView(timerInterval: clock, countsDown: false, label: {}, currentValueLabel: {})
+                        .progressViewStyle(.circular)
+                        .tint(.blue)
+                } else {
+                    Circle().stroke(.white.opacity(0.25), lineWidth: 3)
+                    Circle().trim(from: 0, to: max(0.02, state.fraction))
+                        .stroke(state.phase == .running ? .blue : .orange, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
                 if state.phase == .paused { Image(systemName: "pause.fill").font(.system(size: 8)).foregroundStyle(.orange) }
             }
         }

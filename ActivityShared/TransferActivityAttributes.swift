@@ -22,6 +22,20 @@ struct TransferActivityAttributes: ActivityAttributes {
         /// Shown instead of the speed when something needs attention.
         var note: String?
 
+        /// False while the app can't change this. iOS ignores changes from an app
+        /// that plays audio off screen, so the widget then moves by the clock.
+        var isLive = true
+        /// When it started and will end at this speed, if that's known.
+        var began: Date?
+        var ends: Date?
+        /// "52 files · 3.2 GB"
+        var total = ""
+
+        var clock: ClosedRange<Date>? {
+            guard !isLive, phase == .running, let began, let ends, began < ends else { return nil }
+            return began...ends
+        }
+
         /// Whole numbers that only say 100 when everything is there.
         var percent: String { "\(min(Int(fraction * 100), fraction < 1 ? 99 : 100))%" }
         var resumeURL: URL { URL(string: "betterfiles://resume/\(job.uuidString)")! }

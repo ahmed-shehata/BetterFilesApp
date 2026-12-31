@@ -67,7 +67,7 @@ final class TransferActivity {
         state = new
         guard activity != nil else { return }
         let wait = interval - Date().timeIntervalSince(sentAt)
-        if old.phase != new.phase || old.note != new.note || wait <= 0 { return send() }
+        if old.phase != new.phase || old.note != new.note || old.isLive != new.isLive || wait <= 0 { return send() }
         guard waiting == nil else { return }
         waiting = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
@@ -123,12 +123,21 @@ final class TransferActivity {
         waiting = nil
         guard let activity, let state else { return }
         sentAt = Date()
+        #if targetEnvironment(simulator)
+        // A device ignores this, so the Simulator should too.
+        if BackgroundKeeper.isPlaying, UIApplication.shared.applicationState == .background { return }
+        #endif
         let content = content(state)
         enqueue { await activity.update(content) }
     }
 
     private func content(_ state: State) -> ActivityContent<State> {
-        ActivityContent(state: state, staleDate: state.phase == .running ? .now + Self.staleAfter : nil, relevanceScore: 100)
+        var stale: Date?
+        if state.phase == .running {
+            // An estimate can be off, so it gets some more time.
+            stale = state.clock.map { $0.upperBound + max(60, $0.upperBound.timeIntervalSinceNow * 0.25) } ?? .now + Self.staleAfter
+        }
+        return ActivityContent(state: state, staleDate: stale, relevanceScore: 100)
     }
 
     /// Waits until everything so far has reached the screen.
@@ -151,5 +160,17 @@ extension TransferActivityAttributes.ContentState {
         speed = progress.rateText ?? (progress.filesTotal > 0 ? progress.verb : "Starting…")
         timeLeft = progress.timeLeftText ?? ""
         note = progress.problem
+        if progress.filesTotal > 0 {
+            total = [progress.filesTotal == 1 ? "1 file" : "\(progress.filesTotal) files",
+                     progress.bytesTotal > 0 ? Format.size(progress.bytesTotal) : nil].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    /// For when no more changes will get through: the widget goes on by itself.
+    mutating func estimate(from progress: TransferEngine.Progress) {
+        isLive = false
+        guard let left = progress.secondsLeft, fraction < 1 else { return }
+        began = .now - left * fraction / (1 - fraction)
+        ends = .now + left
     }
 }

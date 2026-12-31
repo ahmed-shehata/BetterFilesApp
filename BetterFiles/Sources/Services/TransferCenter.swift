@@ -55,6 +55,8 @@ final class TransferCenter {
     private var pausedJob: UUID?
     /// A question about taken names is on screen, so the job can't go on.
     private var isAsking = false
+    /// From the moment the app starts to leave the screen until it's back.
+    private var isLeaving = false
 
     init() {
         interrupted = TransferStore.unfinished()
@@ -64,11 +66,16 @@ final class TransferCenter {
         keeper.onChange = { [weak self] in self?.keeperChanged(isRunning: $0) }
         TransferActions.run = { [weak self] action, id in self?.perform(action, id) }
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.activity.appIsLeaving() }
+            MainActor.assumeIsolated {
+                self?.isLeaving = true
+                self?.updateActivity()
+                self?.activity.appIsLeaving()
+            }
         }
         // Back in the app with a job still going: cover the next trip to the background too.
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.isLeaving = false
                 self?.logProgress("App on screen")
                 self?.renewBackgroundExecution()
                 self?.resumeAfterBackground()
@@ -402,14 +409,7 @@ final class TransferCenter {
             endBackgroundExecution(result: result, isPaused: resumeWhenActive.contains(job.id))
         }
         // The next job takes over the Live Activity.
-        if queue.isEmpty {
-            endActivity(job, result)
-            // The app may be suspended as soon as the audio stops.
-            Task {
-                await activity.settle()
-                if work == nil { keeper.stop() }
-            }
-        }
+        if queue.isEmpty { wrapUp(job, result) }
         pump()
         if work == nil { UIApplication.shared.isIdleTimerDisabled = false }
         resumeAfterBackground()
@@ -497,11 +497,40 @@ final class TransferCenter {
         }
         // Its button then opens the app, where the question is.
         if isAsking { state.phase = .paused }
+        if keeper.isRunning, isLeaving, state.phase == .running { state.estimate(from: active.progress) }
         activity.update(state)
+    }
+
+    /// Shows the result, then lets iOS suspend the app.
+    private func wrapUp(_ job: TransferJob, _ result: TransferJob?) {
+        guard isLeaving, keeper.isRunning else {
+            endActivity(job, result)
+            keeper.stop()
+            return
+        }
+        // iOS ignores the result while the audio plays, so that stops first.
+        // A little background time covers the rest.
+        var time = UIBackgroundTaskIdentifier.invalid
+        func finishTime() {
+            guard time != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(time)
+            time = .invalid
+        }
+        time = UIApplication.shared.beginBackgroundTask(withName: "Show result") { MainActor.assumeIsolated { finishTime() } }
+        keeper.stop()
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            // Unless something else started meanwhile.
+            if work == nil { endActivity(job, result) }
+            await activity.settle()
+            try? await Task.sleep(for: .seconds(1))
+            finishTime()
+        }
     }
 
     private func endActivity(_ job: TransferJob, _ result: TransferJob?) {
         guard var state = activity.state else { return }
+        state.isLive = true
         let isOnScreen = UIApplication.shared.applicationState == .active
         if let result {
             state.phase = result.failedCount == 0 ? .done : .failed
@@ -695,10 +724,14 @@ extension TransferEngine.Progress {
         return "\(Format.size(Int64(rate)))/s"
     }
 
-    var timeLeftText: String? {
+    var secondsLeft: Double? {
         guard let rate = bytesPerSecond, rate > 0, bytesTotal > 0 else { return nil }
         let left = Double(bytesTotal - bytesSoFar) * passes / rate
-        guard left >= 1, left < 86400 * 7 else { return nil }
+        return left >= 1 && left < 86400 * 7 ? left : nil
+    }
+
+    var timeLeftText: String? {
+        guard let left = secondsLeft else { return nil }
         let time = Duration.seconds(left).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1))
         return "\(time) left"
     }

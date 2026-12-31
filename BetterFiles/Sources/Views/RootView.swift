@@ -48,10 +48,13 @@ struct RootView: View {
     @State private var infoItem: FileItem?
     @State private var saving: SharedInbox.Batch?
     @State private var serverForm: ServerForm.Target?
+    /// Lists scroll this much further, so their last rows aren't stuck behind the banner.
+    @State private var bannerHeight: CGFloat = 0
 
     var body: some View {
         NavigationSplitView {
             sidebar
+                .contentMargins(.bottom, bannerHeight, for: .scrollContent)
         } detail: {
             NavigationStack(path: $path) {
                 detailRoot
@@ -64,6 +67,7 @@ struct RootView: View {
                     }
             }
             .id(selection)
+            .contentMargins(.bottom, bannerHeight, for: .scrollContent)
         }
         .environment(picker)
         .onChange(of: selection) {
@@ -145,6 +149,7 @@ struct RootView: View {
         }
         .safeAreaInset(edge: .bottom) {
             TransferBanner { place(of: Reveal($0)) != nil }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
         }
     }
 
