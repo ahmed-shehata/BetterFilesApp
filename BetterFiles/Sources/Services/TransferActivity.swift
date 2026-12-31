@@ -1,0 +1,134 @@
+import ActivityKit
+import Foundation
+
+/// Our own Live Activity: speed, time left and buttons on the Lock Screen and in
+/// the Dynamic Island. It only shows how a transfer is doing. Running in the
+/// background is `ContinuedTransfer`'s work, which iOS shows separately.
+@MainActor
+final class TransferActivity {
+    typealias State = TransferActivityAttributes.ContentState
+
+    private var activity: Activity<TransferActivityAttributes>?
+    /// The latest state, whether or not it's on screen yet.
+    private(set) var state: State?
+    private var sentAt = Date.distantPast
+    private var waiting: Task<Void, Never>?
+    /// Keeps changes in order: each waits for the one before.
+    private var last: Task<Void, Never>?
+
+    /// Often enough to feel live, without tiring iOS out.
+    private static let interval: TimeInterval = 1
+    /// Without news for this long, the app must have been suspended.
+    private static let staleAfter: TimeInterval = 45
+
+    /// Takes over what an earlier run of the app left behind. Returns the job
+    /// it was about, if it's still on screen.
+    func adopt() -> UUID? {
+        for old in Activity<TransferActivityAttributes>.activities {
+            if activity == nil, old.activityState == .active || old.activityState == .stale {
+                activity = old
+                state = old.content.state
+            } else {
+                Task { await old.end(nil, dismissalPolicy: .immediate) }
+            }
+        }
+        return state?.job
+    }
+
+    /// Quick jobs are over before it's worth showing anything.
+    func begin(_ state: State) {
+        if let activity, activity.activityState != .active, activity.activityState != .stale { self.activity = nil }
+        self.state = state
+        waiting?.cancel()
+        waiting = nil
+        guard activity == nil else { return send() }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            self?.waiting = nil
+            self?.open()
+        }
+    }
+
+    /// iOS only allows new ones while the app is on screen, so this is the last chance.
+    func appIsLeaving() {
+        guard activity == nil, state?.phase == .running else { return }
+        waiting?.cancel()
+        waiting = nil
+        open()
+    }
+
+    func update(_ new: State) {
+        guard let old = state, old != new else { return }
+        state = new
+        guard activity != nil else { return }
+        let wait = Self.interval - Date().timeIntervalSince(sentAt)
+        if old.phase != new.phase || old.note != new.note || wait <= 0 { return send() }
+        guard waiting == nil else { return }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            self?.send()
+        }
+    }
+
+    /// Takes it off the screen, or leaves the result on the Lock Screen for a while.
+    func end(_ final: State? = nil, linger: Bool = false) {
+        waiting?.cancel()
+        waiting = nil
+        state = nil
+        guard let ending = activity else { return }
+        activity = nil
+        let content = final.map { ActivityContent(state: $0, staleDate: nil) }
+        enqueue { await ending.end(content, dismissalPolicy: linger ? .after(.now + 15 * 60) : .immediate) }
+    }
+
+    /// The app shows the result itself, so the one on the Lock Screen can go.
+    func clearResults() {
+        for old in Activity<TransferActivityAttributes>.activities where old.activityState == .ended {
+            Task { await old.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    private func open() {
+        guard activity == nil, let state, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        do {
+            activity = try Activity.request(attributes: TransferActivityAttributes(), content: content(state))
+            sentAt = Date()
+        } catch {
+            TransferLog.add("iOS refused the Live Activity: \((error as NSError).domain) \((error as NSError).code)")
+        }
+    }
+
+    private func send() {
+        waiting?.cancel()
+        waiting = nil
+        guard let activity, let state else { return }
+        sentAt = Date()
+        let content = content(state)
+        enqueue { await activity.update(content) }
+    }
+
+    private func content(_ state: State) -> ActivityContent<State> {
+        ActivityContent(state: state, staleDate: state.phase == .running ? .now + Self.staleAfter : nil, relevanceScore: 100)
+    }
+
+    private func enqueue(_ change: @escaping @Sendable () async -> Void) {
+        let before = last
+        last = Task {
+            await before?.value
+            await change()
+        }
+    }
+}
+
+extension TransferActivityAttributes.ContentState {
+    init(_ job: TransferJob, _ progress: TransferEngine.Progress = .init()) {
+        self.init(job: job.id, name: job.shortName)
+        fraction = progress.overallFraction
+        if progress.filesTotal > 0 { detail = [progress.positionText, progress.sizeText].compactMap { $0 }.joined(separator: " · ") }
+        speed = progress.rateText ?? (progress.filesTotal > 0 ? progress.verb : "Starting…")
+        timeLeft = progress.timeLeftText ?? ""
+        note = progress.problem
+    }
+}

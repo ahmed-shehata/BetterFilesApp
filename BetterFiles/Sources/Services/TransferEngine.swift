@@ -115,6 +115,11 @@ struct TransferJob: Codable, Identifiable, Hashable {
     /// The saved server the originals are on.
     var remoteSource: UUID? { operation == .download ? serverID : sourceServerID }
 
+    /// What is being moved: "Photos", or "3 items".
+    var shortName: String {
+        sources.count == 1 ? URL(fileURLWithPath: sources[0]).lastPathComponent : "\(sources.count) items"
+    }
+
     var title: String {
         let count = sources.count == 1 ? "“\(URL(fileURLWithPath: sources[0]).lastPathComponent)”" : "\(sources.count) items"
         let folder = destinationName ?? URL(fileURLWithPath: destinationFolder).lastPathComponent

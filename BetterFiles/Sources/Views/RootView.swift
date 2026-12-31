@@ -124,7 +124,7 @@ struct RootView: View {
             if await AlertPresenter.closeSheets() { try? await Task.sleep(for: .milliseconds(600)) }
             if !Task.isCancelled { saving = batch }
         }
-        .onOpenURL { _ in transfers.checkShared() }
+        .onOpenURL { transfers.open($0) }
         .sheet(item: $serverForm) { target in
             ServerForm(target: target) { selection = .server($0.id) }
         }

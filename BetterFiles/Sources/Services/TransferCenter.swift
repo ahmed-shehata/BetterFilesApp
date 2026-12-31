@@ -49,9 +49,19 @@ final class TransferCenter {
     /// iOS 26+ continued-processing task (system Live Activity). Stored untyped
     /// because the class is only available on iOS 26.
     private var continued: AnyObject?
+    private let activity = TransferActivity()
+    /// Paused from the Live Activity, which stays to resume it from.
+    private var pausedJob: UUID?
 
     init() {
         interrupted = TransferStore.unfinished()
+        if let id = activity.adopt() {
+            if let job = interrupted.first(where: { $0.id == id }) { showPaused(job) } else { activity.end() }
+        }
+        TransferActions.run = { [weak self] action, id in self?.perform(action, id) }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.activity.appIsLeaving() }
+        }
         // Back in the app with a job still going: cover the next trip to the background too.
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -59,6 +69,8 @@ final class TransferCenter {
                 self?.renewBackgroundExecution()
                 self?.resumeAfterBackground()
                 self?.checkShared()
+                self?.activity.clearResults()
+                self?.updateActivity()
             }
         }
         for (name, text) in [(UIApplication.didEnterBackgroundNotification, "App off screen"),
@@ -202,6 +214,7 @@ final class TransferCenter {
         stopReasons[job.id] = nil
         resumeWhenActive.remove(job.id)
         TransferStore.discard(job)
+        if activity.state?.job == job.id { activity.end() }
         if let id = job.sharedBatch { SharedInbox.remove(id) }
     }
 
@@ -240,6 +253,29 @@ final class TransferCenter {
         work?.cancel()
     }
 
+    /// A button in the Live Activity. Neither one throws anything away: the job
+    /// can still be resumed or discarded in the app.
+    private func perform(_ action: TransferActions.Action, _ id: UUID) {
+        TransferLog.add("Live Activity: \(action)")
+        if active?.job.id == id {
+            pausedJob = action == .pause ? id : nil
+            cancel()
+        } else if action == .pause, let job = interrupted.first(where: { $0.id == id }) {
+            showPaused(job)
+        } else if activity.state?.job == id {
+            activity.end()
+        }
+    }
+
+    /// "Resume" in the Live Activity opens the app with this.
+    func open(_ url: URL) {
+        checkShared()
+        guard url.host() == "resume", let id = UUID(uuidString: url.lastPathComponent),
+              let job = interrupted.first(where: { $0.id == id }) else { return }
+        resumeWhenActive.remove(id)
+        resume(job)
+    }
+
     /// Opens the folder a finished job put things in.
     func show(_ job: TransferJob) {
         let reveal = Reveal(job)
@@ -271,7 +307,9 @@ final class TransferCenter {
         let job = queue.removeFirst()
         active = Active(job: job, progress: TransferEngine.Progress())
         lastFinished = nil
+        pausedJob = nil
         beginBackgroundExecution(for: job)
+        activity.begin(.init(job))
         // Auto-lock would suspend the app and cut the connection.
         UIApplication.shared.isIdleTimerDisabled = true
         let password = passwords[job.id]
@@ -358,6 +396,8 @@ final class TransferCenter {
         if queue.isEmpty || !continueBackgroundExecution(with: queue[0]) {
             endBackgroundExecution(result: result, isPaused: resumeWhenActive.contains(job.id))
         }
+        // The next job takes over the Live Activity.
+        if queue.isEmpty { endActivity(job, result) }
         pump()
         if work == nil { UIApplication.shared.isIdleTimerDisabled = false }
         resumeAfterBackground()
@@ -418,6 +458,44 @@ final class TransferCenter {
             let subtitle = progress.problem ?? (progress.current.isEmpty ? progress.positionText : "\(progress.positionText) · \(progress.verb) \(progress.current)")
             continued.update(fraction: progress.overallFraction, subtitle: subtitle)
         }
+        updateActivity()
+    }
+
+    // MARK: - Live Activity
+
+    private func updateActivity() {
+        guard let active else { return }
+        var state = TransferActivityAttributes.ContentState(active.job, active.progress)
+        if continued == nil, backgroundTask == .invalid, UIApplication.shared.applicationState == .background {
+            state.phase = .paused
+            state.note = "Waiting for you to open BetterFiles"
+        }
+        activity.update(state)
+    }
+
+    private func endActivity(_ job: TransferJob, _ result: TransferJob?) {
+        guard var state = activity.state else { return }
+        let isOnScreen = UIApplication.shared.applicationState == .active
+        if let result {
+            state.phase = result.failedCount == 0 ? .done : .failed
+            state.fraction = 1
+            state.detail = result.failedCount == 0 ? "Done · \(result.doneCount) \(result.doneWord)" : "\(result.doneCount) \(result.doneWord), \(result.failedCount) failed"
+            activity.end(state, linger: !isOnScreen)
+        } else if interrupted.contains(where: { $0.id == job.id }), pausedJob == job.id || (resumeWhenActive.contains(job.id) && !isOnScreen) {
+            state.phase = .paused
+            state.note = pausedJob == job.id ? "Paused" : "Connection dropped. Your place is kept"
+            activity.update(state)
+        } else {
+            activity.end()
+        }
+    }
+
+    /// For a job from an earlier run of the app.
+    private func showPaused(_ job: TransferJob) {
+        guard var state = activity.state, state.job == job.id else { return }
+        state.phase = .paused
+        state.note = "Paused"
+        activity.update(state)
     }
 
     // MARK: - Background execution
@@ -461,6 +539,7 @@ final class TransferCenter {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
         }
+        updateActivity()
     }
 
     private func renewBackgroundExecution() {
@@ -527,15 +606,27 @@ struct Reveal: Equatable {
 extension TransferEngine.Progress {
     /// "340 MB of 1.2 GB · 12 MB/s · 1 min left", for transfers over a network.
     var speedText: String? {
+        guard let rateText, let sizeText else { return nil }
+        return [sizeText, rateText, timeLeftText].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var bytesSoFar: Int64 { min(bytesTotal, bytesDone + Int64(Double(currentSize) * currentFraction)) }
+
+    var sizeText: String? {
+        bytesTotal > 0 ? "\(Format.size(bytesSoFar)) of \(Format.size(bytesTotal))" : nil
+    }
+
+    var rateText: String? {
+        guard let rate = bytesPerSecond, rate > 0 else { return nil }
+        return "\(Format.size(Int64(rate)))/s"
+    }
+
+    var timeLeftText: String? {
         guard let rate = bytesPerSecond, rate > 0, bytesTotal > 0 else { return nil }
-        let done = min(bytesTotal, bytesDone + Int64(Double(currentSize) * currentFraction))
-        var parts = ["\(Format.size(done)) of \(Format.size(bytesTotal))", "\(Format.size(Int64(rate)))/s"]
-        let left = Double(bytesTotal - done) * passes / rate
-        if left >= 1, left < 86400 * 7 {
-            let time = Duration.seconds(left).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1))
-            parts.append("\(time) left")
-        }
-        return parts.joined(separator: " · ")
+        let left = Double(bytesTotal - bytesSoFar) * passes / rate
+        guard left >= 1, left < 86400 * 7 else { return nil }
+        let time = Duration.seconds(left).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 1))
+        return "\(time) left"
     }
 
     /// "3 of 4" while the third file is being worked on; "4 of 4" once done.

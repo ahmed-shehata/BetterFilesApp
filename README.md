@@ -110,6 +110,10 @@ be stopped. A stopped transfer resumes from its journal next time. On earlier
 versions, or when iOS declines the request, the app asks for the usual short
 background time instead.
 
+BetterFiles also has its own Live Activity, on iOS 17 and later. It shows the
+speed, time left, amount copied and file count, and can pause or stop the
+transfer. While you use other apps, the Dynamic Island shows progress and speed.
+
 ### Servers
 
 BetterFiles connects to SMB 2 and SMB 3 servers, which is what Macs, Windows PCs and most
